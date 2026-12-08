@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Sign in</title>
+  <script src="https://www.google.com/recaptcha/api.js" async defer></script>
+</head>
+<body>
+  <form action="/login" method="post">
+    <div class="g-recaptcha" data-sitekey="6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI"></div>
+    <textarea id="g-recaptcha-response" name="g-recaptcha-response"></textarea>
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>
