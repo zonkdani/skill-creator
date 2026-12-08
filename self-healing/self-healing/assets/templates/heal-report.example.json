@@ -1,0 +1,19 @@
+{
+  "cmd": "python3 scripts/build.py",
+  "state_dir": "/workspace/project/.self-healing",
+  "applied": false,
+  "ok": false,
+  "steps": [
+    {"step": "checkpoint", "ok": true, "checkpoint": "20250101-120000-3f9a1b2c"},
+    {"step": "execute", "ok": false, "exit_code": 1, "attempts": 3, "category": "config_error"},
+    {"step": "diagnose", "ok": true, "category": "config_error"},
+    {"step": "repair", "ok": false, "note": "dry-run: no repair applied (rerun with --apply after user approval)"}
+  ],
+  "diagnosis": {
+    "category": "config_error",
+    "confidence": "high",
+    "retryable": false,
+    "signature": "config_error:55aa66bb77"
+  },
+  "validation": {"ok": false, "passed": 0, "total": 0, "results": []}
+}
