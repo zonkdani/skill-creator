@@ -1,0 +1,24 @@
+{
+  "program": "example-program",
+  "platform": "hackerone",
+  "policy_url": "https://hackerone.com/example-program/policy",
+  "authorized": true,
+  "authorization_ref": "PROGRAM-POLICY-ACCEPTED-2026-01-01",
+  "expires": "2026-12-31",
+  "active_testing_authorized": false,
+  "rate_limits": {"capacity": 30, "per_second": 0.5},
+  "in_scope": [
+    {"type": "domain", "value": "example.com", "notes": "main site and subdomains"},
+    {"type": "wildcard", "value": "api.example.com", "notes": "API subdomains only"}
+  ],
+  "out_of_scope": [
+    {"type": "domain", "value": "blog.example.com", "notes": "third-party blog platform"},
+    {"type": "domain", "value": "status.example.com", "notes": "third-party status page"}
+  ],
+  "rules": {
+    "no_dos": true,
+    "no_social_engineering": true,
+    "no_destructive_testing": true,
+    "safe_methods_only_for_validation": ["GET", "HEAD"]
+  }
+}

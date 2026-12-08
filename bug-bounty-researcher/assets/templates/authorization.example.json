@@ -1,0 +1,9 @@
+{
+  "program": "example-program",
+  "authorized_by": "program owner via platform policy acceptance",
+  "authorization_ref": "PROGRAM-POLICY-ACCEPTED-2026-01-01",
+  "granted": "2026-01-01",
+  "expires": "2026-12-31",
+  "active_testing_authorized": false,
+  "notes": "Set active_testing_authorized to true ONLY with explicit written authorization for active testing. The scope guard requires --confirm-authorization on the command line as well."
+}
