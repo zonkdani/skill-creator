@@ -1,0 +1,14 @@
+{
+  "name": "safe-echo",
+  "language": "cli",
+  "description": "Echo a message safely via the local echo binary (CLI wrapper example).",
+  "command": ["echo", "{message}"],
+  "parameters": [
+    { "name": "message", "type": "string", "required": true, "description": "Text to echo" }
+  ],
+  "timeout_seconds": 5,
+  "max_retries": 1,
+  "max_response_bytes": 65536,
+  "allow_destructive": false,
+  "tags": ["cli", "example"]
+}

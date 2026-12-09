@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tool-builder tool specification",
+  "type": "object",
+  "required": ["name", "language", "description"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "description": "Tool name; becomes the generated file stem and registry key."
+    },
+    "language": { "enum": ["python", "bash", "javascript", "cli"] },
+    "description": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "endpoint": {
+      "type": "string",
+      "description": "HTTP(S) URL for python/bash/javascript tools. Loopback/fixture URLs for tests."
+    },
+    "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"], "default": "GET" },
+    "command": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": " argv template for cli tools; use {param} placeholders."
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "type": { "enum": ["string", "integer", "number", "boolean", "object", "array"], "default": "string" },
+          "required": { "type": "boolean", "default": false },
+          "description": { "type": "string" },
+          "default": {}
+        }
+      }
+    },
+    "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+    "auth_env_var": {
+      "type": "string",
+      "pattern": "^[A-Z_][A-Z0-9_]*$",
+      "description": "Uppercase env var holding the bearer token. Never a literal secret."
+    },
+    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 30 },
+    "max_retries": { "type": "integer", "minimum": 0, "maximum": 10, "default": 3 },
+    "max_response_bytes": { "type": "integer", "minimum": 1024, "maximum": 104857600, "default": 1048576 },
+    "allow_destructive": { "type": "boolean", "default": false },
+    "tags": { "type": "array", "items": { "type": "string" } }
+  }
+}

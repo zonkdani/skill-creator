@@ -1,0 +1,15 @@
+{
+  "name": "research-fetch",
+  "language": "python",
+  "description": "Fetch and summarize a research article or documentation page for analysis (loopback fixture in tests).",
+  "endpoint": "http://127.0.0.1:8765/v1/lookup",
+  "method": "GET",
+  "parameters": [
+    { "name": "city", "type": "string", "required": true, "description": "Query subject (mock: city name)" },
+    { "name": "depth", "type": "integer", "required": false, "default": 1, "description": "Analysis depth 1-3" }
+  ],
+  "timeout_seconds": 15,
+  "max_retries": 3,
+  "max_response_bytes": 1048576,
+  "tags": ["research", "http", "example"]
+}
