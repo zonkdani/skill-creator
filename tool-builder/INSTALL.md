@@ -51,6 +51,36 @@ python3 tool-builder/scripts/audit_tool.py /tmp/tools/weather-lookup.py
 
 `--output` takes a directory, not a file path. The generated tool is named after the spec's `name` field (`weather-lookup.py` here), with a `docs/` folder created next to it.
 
+## Quick start (v2 multi-action)
+
+Version 2 specs (`"version": "2"`) generate one tool with many actions,
+workflows, and JSON-RPC support. The bundled example exercises HTTP lookup,
+offset pagination, JSON-RPC chain id, batch balances, and a conditional
+workflow — all against the loopback fixtures:
+
+```
+# 1. Generate the v2 example (mock ports 8765/8766 are the spec defaults)
+python3 tool-builder/scripts/generate_tool.py \
+  --spec tool-builder/assets/examples/multi_action_example_spec.json \
+  --output /tmp/tools
+
+# 2. Run its regression tests against the loopback mocks
+#    (start both fixtures first: tests/fixtures/mock_api.py on 8765,
+#     tests/fixtures/mock_rpc.py on 8766)
+python3 tool-builder/scripts/test_tool.py /tmp/tools/multi-action-example.py \
+  --regression --spec tool-builder/assets/examples/multi_action_example_spec.json
+
+# 3. Audit the spec (dependency pins, functions, workflow references)
+python3 tool-builder/scripts/audit_tool.py --spec \
+  tool-builder/assets/examples/multi_action_example_spec.json
+```
+
+The shipped `blockchain-rpc-checker` v2 spec
+(`assets/examples/blockchain_rpc_checker_v2_spec.json`) is a real-world v2
+example: JSON-RPC actions for chain id, latest block, balance, and receipt,
+plus `status` and `tx-status` workflows. Its regression tests run against a
+live public BSC endpoint (read-only).
+
 ## Registry location
 
 `registry.json` and `registry-backups/` are created next to `SKILL.md` on

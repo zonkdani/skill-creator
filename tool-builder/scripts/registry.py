@@ -126,6 +126,29 @@ def cmd_rollback(args):
     return 0
 
 
+def cmd_verify(args):
+    """Check every registered tool's current file against its stored sha256."""
+    registry = load_registry(args.registry)
+    problems = []
+    checked = 0
+    for name, entry in sorted(registry.get("tools", {}).items()):
+        record = entry["versions"][entry["current_version"] - 1] if entry.get("versions") else None
+        if not record:
+            continue
+        checked += 1
+        path = record.get("path", "")
+        if not os.path.isfile(path):
+            problems.append({"tool": name, "version": record.get("version"), "status": "missing", "path": path})
+        elif sha256_file(path) != record.get("sha256"):
+            problems.append({"tool": name, "version": record.get("version"), "status": "changed", "path": path})
+    for p in problems:
+        print(f"[{p['status'].upper():<7}] {p['tool']} v{p['version']} — {p['path']}")
+    print(f"Verified {checked} tool(s): {len(problems)} problem(s)")
+    if not problems:
+        print("OK: all registered tools match their recorded hashes")
+    return 1 if problems else 0
+
+
 def cmd_update(args):
     """Re-register a changed tool file as a new version (keeps history + backup)."""
     return cmd_register(args)
@@ -158,6 +181,9 @@ def main():
     p_rb.add_argument("name")
     p_rb.add_argument("--version", type=int, help="Target version (default: previous)")
     p_rb.set_defaults(func=cmd_rollback)
+
+    p_ver = sub.add_parser("verify", help="Check registered tools against their recorded hashes")
+    p_ver.set_defaults(func=cmd_verify)
 
     args = parser.parse_args()
     return args.func(args)

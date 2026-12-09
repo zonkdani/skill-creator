@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Sandboxed unit + integration testing for generated tools.
+"""Sandboxed unit + integration + regression testing for generated tools.
 
 Unit checks run the tool's --self-test and input-validation paths with no
 network. Integration checks run the tool against a loopback mock API started
-from tests/fixtures/mock_api.py. Every execution is a subprocess with a hard
-timeout, a temp working directory, and a scrubbed environment (credential-like
-variables removed).
+from tests/fixtures/mock_api.py. Regression checks run the spec's
+regression_tests cases (v2) against the tool and compare structured output.
+Every execution is a subprocess with a hard timeout, a temp working
+directory, and a scrubbed environment (credential-like variables removed).
 """
 
 import argparse
@@ -23,6 +24,9 @@ FIXTURES = os.path.join(HERE, "..", "tests", "fixtures")
 MOCK_API = os.path.join(FIXTURES, "mock_api.py")
 DEFAULT_TIMEOUT = 30
 SECRET_ENV_RE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE)", re.IGNORECASE)
+
+sys.path.insert(0, HERE)
+from tool_spec import SpecError, load_spec  # noqa: E402
 
 
 def scrubbed_env():
@@ -99,11 +103,67 @@ def integration_checks(tool_path, endpoint, port):
     return results
 
 
+def get_path(obj, path):
+    """Dot-path lookup with [n] indexes. Returns (found, value)."""
+    cur = obj
+    for part in str(path).split("."):
+        m = re.match(r"^([^\[\]]+)(?:\[(\d+)\])?$", part)
+        if not m:
+            return False, None
+        key, idx = m.group(1), m.group(2)
+        if isinstance(cur, dict) and key in cur:
+            cur = cur[key]
+        else:
+            return False, None
+        if idx is not None:
+            if isinstance(cur, list) and int(idx) < len(cur):
+                cur = cur[int(idx)]
+            else:
+                return False, None
+    return True, cur
+
+
+def regression_checks(tool_path, spec):
+    """Run the spec's regression_tests against the tool (v2)."""
+    results = []
+    for case in spec.get("regression_tests", []):
+        name = case.get("name", "?")
+        expect = case.get("expect", {})
+        rc, out, err = tool_command(tool_path, ["--input", json.dumps(case["input"])])
+        try:
+            payload = json.loads(out)
+        except json.JSONDecodeError:
+            results.append((name, False, "tool produced non-JSON output: %s" % (out or err).strip()[:200]))
+            continue
+        problems = []
+        if payload.get("ok") != expect.get("ok"):
+            problems.append("expected ok=%s, got ok=%s" % (expect.get("ok"), payload.get("ok")))
+        if "data_path" in expect:
+            found, value = get_path(payload, expect["data_path"])
+            if "exists" in expect:
+                if found != expect["exists"]:
+                    problems.append("data_path '%s' exists=%s, expected %s" % (expect["data_path"], found, expect["exists"]))
+            elif not found:
+                problems.append("data_path '%s' not found" % expect["data_path"])
+            elif "equals" in expect and value != expect["equals"]:
+                problems.append("data_path '%s' = %r, expected %r" % (expect["data_path"], value, expect["equals"]))
+            elif "min" in expect and not (isinstance(value, (int, float)) and value >= expect["min"]):
+                problems.append("data_path '%s' = %r, expected >= %r" % (expect["data_path"], value, expect["min"]))
+        if "error_code" in expect:
+            got = (payload.get("error") or {}).get("code")
+            if got != expect["error_code"]:
+                problems.append("error_code = %r, expected %r" % (got, expect["error_code"]))
+        results.append((name, not problems, "; ".join(problems) if problems else ""))
+    return results
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Run sandboxed unit/integration tests for a generated tool.")
+    parser = argparse.ArgumentParser(description="Run sandboxed unit/integration/regression tests for a generated tool.")
     parser.add_argument("tool", help="Path to the generated tool")
     parser.add_argument("--mock", action="store_true", help="Start the loopback mock API and run integration checks against it")
     parser.add_argument("--endpoint", help="Override the endpoint baked into the tool (rewrites a temp copy)")
+    parser.add_argument("--regression", action="store_true", help="Run the spec's regression_tests cases (v2; needs --spec)")
+    parser.add_argument("--spec", help="Tool spec JSON (for --regression)")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="Per-run subprocess timeout (s)")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
@@ -112,6 +172,20 @@ def main():
     if not os.path.isfile(tool_path):
         print(f"error: tool not found: {tool_path}", file=sys.stderr)
         return 2
+
+    spec = None
+    if args.regression:
+        if not args.spec:
+            print("error: --regression needs --spec", file=sys.stderr)
+            return 2
+        try:
+            spec = load_spec(args.spec)
+        except SpecError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not spec.get("regression_tests"):
+            print("error: spec has no 'regression_tests'", file=sys.stderr)
+            return 2
 
     server = None
     port = None
@@ -126,21 +200,25 @@ def main():
             target = tmp.name
         os.chmod(target, 0o755)
 
-    report = {"tool": tool_path, "unit": [], "integration": []}
+    report = {"tool": tool_path, "unit": [], "integration": [], "regression": []}
     for name, ok, detail in unit_checks(target):
         report["unit"].append({"name": name, "ok": bool(ok), "detail": detail if (args.verbose or not ok) else ""})
     if args.mock or args.endpoint:
         endpoint = args.endpoint or f"http://127.0.0.1:{port}/v1/lookup"
         for name, ok, detail in integration_checks(target, endpoint, port):
             report["integration"].append({"name": name, "ok": bool(ok), "detail": detail if (args.verbose or not ok) else ""})
+    if args.regression:
+        for name, ok, detail in regression_checks(target, spec):
+            report["regression"].append({"name": name, "ok": bool(ok), "detail": detail if (args.verbose or not ok) else ""})
     if server:
         server.shutdown()
     if os.path.exists(target) and target != tool_path:
         os.unlink(target)
 
-    failed = [c for group in ("unit", "integration") for c in report[group] if not c["ok"]]
+    failed = [c for group in ("unit", "integration", "regression") for c in report[group] if not c["ok"]]
     report["ok"] = not failed
-    report["summary"] = {"unit": len(report["unit"]), "integration": len(report["integration"]), "failed": len(failed)}
+    report["summary"] = {"unit": len(report["unit"]), "integration": len(report["integration"]),
+                         "regression": len(report["regression"]), "failed": len(failed)}
     print(json.dumps(report, indent=2))
     return 0 if not failed else 1
 

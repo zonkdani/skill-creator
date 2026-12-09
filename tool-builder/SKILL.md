@@ -4,14 +4,17 @@ description: >-
   Build production-ready tools, MCP servers, and integrations for Muse AI from
   natural language instructions. Generates functional Python, Bash, JavaScript,
   and CLI tools with JSON schemas, input validation, structured JSON output,
-  bounded retries, timeouts, error handling, and resource limits. Converts API
-  docs and OpenAPI specs into reusable tools, scaffolds MCP-compatible stdio
-  servers, keeps a persistent versioned tool registry with backup and rollback,
-  auto-generates tests (unit, integration, debugging) and usage docs, audits
-  generated code for secrets and unsafe patterns, and detects host runtimes.
-  Use when the user asks to create, convert, package, test, audit, or update a
-  tool, script, MCP server, RPC client, data-analysis helper, browser-automation
-  helper, or authorized security-testing tool.
+  bounded retries, timeouts, error handling, and resource limits. Version 2
+  adds multi-action tools, multi-step workflows with conditions, JSON-RPC
+  generation, pagination, batch requests, response parsing, pinned
+  dependencies, composition, and regression testing. Converts API docs and
+  OpenAPI specs into reusable tools, scaffolds MCP-compatible stdio servers,
+  keeps a persistent versioned tool registry with backup and rollback,
+  auto-generates tests and usage docs, audits generated code for secrets and
+  unsafe patterns, and detects host runtimes. Use when the user asks to
+  create, convert, package, test, audit, or update a tool, script, MCP
+  server, RPC client, data-analysis helper, browser-automation helper, or
+  authorized security-testing tool.
 license: Apache-2.0
 compatibility: >-
   Bundled scripts require Python 3.8+ (standard library only). Generated tools
@@ -20,7 +23,7 @@ compatibility: >-
   tools require network access only at runtime, never at build time.
 metadata:
   author: vibe-code
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # Tool Builder
@@ -62,6 +65,19 @@ Convert the user's natural language into a JSON tool spec (schema:
 `parameters` (name/type/required/description), `headers`, `auth_env_var`,
 `timeout_seconds`, `max_retries`, `max_response_bytes`, `tests`.
 
+**Version 2** (`"version": "2"`, python only) adds: `actions` (multi-action
+tools; each action is one HTTP call or one JSON-RPC method with `rpc_method` /
+`rpc_params`, `result_path` / `fields` response parsing, `pagination`,
+`batch`, and `transform`), `workflows` (named multi-step workflows with
+`condition` branching and `on_error` handling), `functions` (reusable
+stdlib-only helpers used as action transforms), `uses` (compose other
+registered tools in workflow steps), `dependencies` (exact-pinned versions
+only), and `regression_tests` (cases run by `test_tool.py --regression`).
+Version 1 specs (no `version` field) generate byte-identically to v1.
+See [references/workflows.md](references/workflows.md),
+[references/jsonrpc.md](references/jsonrpc.md),
+[references/composition.md](references/composition.md).
+
 ### 3. Generate the tool
 
 ```
@@ -88,12 +104,15 @@ Details: [references/tool-spec.md](references/tool-spec.md),
 python3 scripts/registry.py register tools/my_tool.py --spec my_spec.json
 python3 scripts/registry.py list
 python3 scripts/registry.py show my_tool
+python3 scripts/registry.py verify
 ```
 
 The registry (`registry.json` next to this SKILL.md, backups in
 `registry-backups/`) tracks every generated tool with version history,
 SHA-256 checksums, and spec snapshots. Updates bump the version and snapshot
-the previous one; `rollback` restores any prior version. See
+the previous one; `rollback` restores any prior version, and `verify` checks
+every registered file against its recorded hash (use it after an upgrade to
+prove existing tools are untouched). See
 [references/registry.md](references/registry.md).
 
 ### 5. Test the tool
@@ -101,21 +120,29 @@ the previous one; `rollback` restores any prior version. See
 ```
 python3 scripts/test_tool.py tools/my_tool.py --mock
 python3 scripts/test_tool.py tools/my_tool.py --integration --endpoint http://127.0.0.1:8765
+python3 scripts/test_tool.py tools/my_tool.py --regression --spec my_spec.json
 ```
 
 Runs unit checks (help output, schema validation of bad input, self-test) and
 integration checks against the loopback mock API with a subprocess timeout and
-a scrubbed environment (credential-like env vars removed). Debug failures by
-re-running with `--verbose`. See [references/testing.md](references/testing.md).
+a scrubbed environment (credential-like env vars removed). For v2 specs,
+`--regression` runs the spec's `regression_tests` cases and compares
+structured output (ok / data_path / equals / min / exists / error_code) —
+run it before and after every update so a new version cannot silently break
+an old behavior. Debug failures by re-running with `--verbose`. See
+[references/testing.md](references/testing.md).
 
 ### 6. Audit the tool
 
 ```
 python3 scripts/audit_tool.py tools/my_tool.py
+python3 scripts/audit_tool.py --spec my_spec.json
 ```
 
 Scans for leaked secrets, unsafe commands, unpinned dependencies, and missing
-approval gates. Resolve all critical/high findings before delivery. Checklist:
+approval gates. The `--spec` mode audits a v2 spec's dependency pins,
+reusable functions, and workflow references. Resolve all critical/high
+findings before delivery. Checklist:
 [references/security-audit.md](references/security-audit.md).
 
 ### 7. Document and deliver
@@ -136,14 +163,18 @@ testing). See [references/skill-integration.md](references/skill-integration.md)
 
 ## Bundled resources
 
-- `scripts/check_env.py` — host runtime/capability detection.
-- `scripts/generate_tool.py` — generate a functional tool from a JSON spec.
-- `scripts/make_mcp.py` — scaffold an MCP-compatible stdio server from specs or OpenAPI.
-- `scripts/registry.py` — persistent versioned tool registry with backup/rollback.
-- `scripts/test_tool.py` — sandboxed unit + integration testing with mock APIs.
-- `scripts/audit_tool.py` — security audit of generated code and dependencies.
-- `templates/` — tool templates (python, bash, javascript, cli), MCP server template, tool spec schema.
-- `assets/examples/` — example tool specs.
+- `scripts/check_env.py` — host runtime/capability detection (python, bash,
+  node, npm, pip, jq, zip, git, docker).
+- `scripts/generate_tool.py` — generate a functional tool from a JSON spec
+  (v1 single-request, v2 multi-action).
+- `scripts/make_mcp.py` — scaffold an MCP-compatible stdio server from specs or OpenAPI
+  (v2 specs expose one MCP tool per action/workflow).
+- `scripts/registry.py` — persistent versioned tool registry with backup/rollback/verify.
+- `scripts/test_tool.py` — sandboxed unit + integration + regression testing with mock APIs.
+- `scripts/audit_tool.py` — security audit of generated code, dependencies, and v2 specs.
+- `templates/` — tool templates (python, bash, javascript, cli, multi-action v2),
+  MCP server template, tool spec schema.
+- `assets/examples/` — example tool specs (v1 and v2).
 - `references/` — detailed guides loaded on demand.
-- `tests/` — test suite for this skill itself, with a loopback mock API fixture.
+- `tests/` — test suite for this skill itself, with loopback mock API and mock JSON-RPC fixtures.
 - `INSTALL.md` — installation instructions.

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Security audit for generated tools: secrets, unsafe commands, unpinned deps, approval gates."""
+"""Security audit for generated tools: secrets, unsafe commands, unpinned deps, approval gates.
+
+Also audits tool specs (--spec): dependency pins, reusable-function safety,
+and workflow references.
+"""
 
 import argparse
 import json
@@ -32,6 +36,9 @@ TEXT_EXT = {".py", ".sh", ".js", ".ts", ".json", ".md", ".yaml", ".yml", ".txt",
 SKIP_DIRS = {"__pycache__", ".git", ".venv", "node_modules", "registry-backups"}
 
 PIN_RE = re.compile(r"^[A-Za-z0-9_.\-]+==[^\s]+$")
+SPEC_PIN_RE = re.compile(r"^==[0-9][0-9A-Za-z.+\-_]*$")
+FUNCTION_BANNED = ("import os", "import sys", "import subprocess", "import socket",
+                   "eval(", "exec(", "open(", "__import__", "os.", "sys.", "subprocess.")  # audit-ignore
 
 
 def iter_target_files(path):
@@ -72,15 +79,72 @@ def audit_path(path):
     return findings, deps
 
 
+def audit_spec(path):
+    """Audit a tool spec: dependency pins, function safety, workflow references."""
+    findings = []
+    with open(path, encoding="utf-8") as fh:
+        spec = json.load(fh)
+    for dep in spec.get("dependencies", []):
+        version = str(dep.get("version", ""))
+        if not SPEC_PIN_RE.match(version):
+            findings.append({"file": os.path.basename(path), "line": 0, "category": "dep",
+                             "severity": "medium", "label": "Unpinned dependency in spec",
+                             "content": "%s %s (must be an exact ==x.y.z pin)" % (dep.get("name"), version)})
+    for name, code in spec.get("functions", {}).items():
+        for token in FUNCTION_BANNED:
+            if token in str(code):
+                findings.append({"file": os.path.basename(path), "line": 0, "category": "danger",
+                                 "severity": "high", "label": "Banned pattern in reusable function",
+                                 "content": "function '%s' uses '%s'" % (name, token)})
+    action_names = {a.get("name") for a in spec.get("actions", []) if isinstance(a, dict)}
+    tool_names = {u.get("tool") for u in spec.get("uses", []) if isinstance(u, dict)}
+    for flow in spec.get("workflows", []):
+        for step in flow.get("steps", []):
+            if step.get("action") and step["action"] not in action_names:
+                findings.append({"file": os.path.basename(path), "line": 0, "category": "danger",
+                                 "severity": "medium", "label": "Workflow step references unknown action",
+                                 "content": "step '%s' -> action '%s'" % (step.get("name"), step["action"])})
+            if step.get("tool") and step["tool"] not in tool_names:
+                findings.append({"file": os.path.basename(path), "line": 0, "category": "danger",
+                                 "severity": "medium", "label": "Workflow step references unlisted tool",
+                                 "content": "step '%s' -> tool '%s' (not in 'uses')" % (step.get("name"), step["tool"])})
+    return findings
+
+
 def main():
     parser = argparse.ArgumentParser(description="Audit generated tool code for security issues.")
     parser.add_argument("path", help="Tool file or directory to audit")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--spec", action="store_true", help="Audit a tool spec JSON instead of code (deps, functions, workflows)")
     args = parser.parse_args()
 
     if not os.path.exists(args.path):
         print(f"error: '{args.path}' not found", file=sys.stderr)
         return 2
+
+    if args.spec:
+        try:
+            findings = audit_spec(os.path.abspath(args.path))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"error: cannot read spec: {exc}", file=sys.stderr)
+            return 2
+        unpinned = [f for f in findings if f["category"] == "dep"]
+        critical = [f for f in findings if f["severity"] == "critical"]
+        high = [f for f in findings if f["severity"] == "high"]
+        report = {"path": os.path.abspath(args.path), "findings": findings,
+                  "unpinned_dependencies": unpinned,
+                  "summary": {"critical": len(critical), "high": len(high), "total": len(findings),
+                              "unpinned_deps": len(unpinned)}}
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            for f in findings:
+                print(f"[{f['severity'].upper():<8}] {f['category']:<9} {f['file']}:{f['line']} — {f['label']}")
+                print(f"            {f['content']}")
+            print(f"Summary: {len(critical)} critical, {len(high)} high, {len(findings)} findings, {len(unpinned)} unpinned deps")
+            if not findings:
+                print("OK: no secrets, unsafe commands, or unpinned dependencies detected")
+        return 1 if critical else 0
 
     findings, deps = audit_path(os.path.abspath(args.path))
     critical = [f for f in findings if f["severity"] == "critical"]

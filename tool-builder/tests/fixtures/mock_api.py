@@ -11,6 +11,9 @@ CITIES = {
     "london": {"city": "London", "country": "GB", "population": 8908081},
 }
 
+ITEMS = [{"id": i, "name": n} for i, n in
+         enumerate(["alpha", "bravo", "charlie", "delta", "echo"], 1)]
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -35,6 +38,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, "result": CITIES[city]})
             else:
                 self._send(404, {"ok": False, "error": "unknown city '%s'" % city})
+            return
+        if parsed.path == "/v1/items":
+            query = parse_qs(parsed.query)
+            offset = int(query.get("offset", ["0"])[0])
+            limit = int(query.get("limit", ["2"])[0])
+            page = ITEMS[offset:offset + limit]
+            nxt = offset + len(page) if offset + len(page) < len(ITEMS) else None
+            self._send(200, {"items": page, "next_offset": nxt, "total": len(ITEMS)})
             return
         self._send(404, {"ok": False, "error": "not found"})
 
