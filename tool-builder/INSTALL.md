@@ -36,18 +36,22 @@
 # 1. Generate a tool from an example spec
 python3 tool-builder/scripts/generate_tool.py \
   --spec tool-builder/assets/examples/weather_lookup_spec.json \
-  --output /tmp/tools/weather_lookup.py
+  --output /tmp/tools
 
 # 2. Register it (creates registry.json + registry-backups/)
-python3 tool-builder/scripts/registry.py register /tmp/tools/weather_lookup.py \
+python3 tool-builder/scripts/registry.py register /tmp/tools/weather-lookup.py \
   --spec tool-builder/assets/examples/weather_lookup_spec.json
 
 # 3. Test it against the local mock API
-python3 tool-builder/scripts/test_tool.py /tmp/tools/weather_lookup.py --mock
+python3 tool-builder/scripts/test_tool.py /tmp/tools/weather-lookup.py --mock
 
 # 4. Audit it
-python3 tool-builder/scripts/audit_tool.py /tmp/tools/weather_lookup.py
+python3 tool-builder/scripts/audit_tool.py /tmp/tools/weather-lookup.py
 ```
+
+`--output` takes a directory, not a file path: the generated tool is named
+ after the spec's `name` field (`weather-lookup.py` here), plus a `docs/`
+ folder next to it.
 
 ## Registry location
 
