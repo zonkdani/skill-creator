@@ -1,0 +1,15 @@
+{
+  "name": "weather-lookup",
+  "language": "python",
+  "description": "Look up current conditions for a city from the weather API.",
+  "endpoint": "http://127.0.0.1:8765/v1/lookup",
+  "method": "GET",
+  "parameters": [
+    { "name": "city", "type": "string", "required": true, "description": "City name to look up" }
+  ],
+  "auth_env_var": "WEATHER_API_TOKEN",
+  "timeout_seconds": 10,
+  "max_retries": 2,
+  "max_response_bytes": 262144,
+  "tags": ["weather", "http", "example"]
+}
