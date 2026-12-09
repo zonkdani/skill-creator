@@ -49,9 +49,7 @@ python3 tool-builder/scripts/test_tool.py /tmp/tools/weather-lookup.py --mock
 python3 tool-builder/scripts/audit_tool.py /tmp/tools/weather-lookup.py
 ```
 
-`--output` takes a directory, not a file path: the generated tool is named
- after the spec's `name` field (`weather-lookup.py` here), plus a `docs/`
- folder next to it.
+`--output` takes a directory, not a file path. The generated tool is named after the spec's `name` field (`weather-lookup.py` here), with a `docs/` folder created next to it.
 
 ## Registry location
 
