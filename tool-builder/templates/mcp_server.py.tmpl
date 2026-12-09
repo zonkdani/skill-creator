@@ -47,6 +47,10 @@ def call_tool(tool, arguments):
     auth = tool.get("auth_env_var")
     if auth and not os.environ.get(auth):
         return {"ok": False, "error": "missing env var %s" % auth}
+    arguments = dict(arguments)
+    if tool.get("action"):
+        # v2 multi-action tools: the MCP entry is one action; inject its name.
+        arguments["action"] = tool["action"]
     cmd = [sys.executable, tool["path"]] if tool["path"].endswith(".py") else ["bash", tool["path"]]
     proc = subprocess.run(
         cmd + ["--input", json.dumps(arguments)],

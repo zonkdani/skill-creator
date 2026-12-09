@@ -115,14 +115,30 @@ def main():
 
     entries = []
     for spec in specs:
-        entries.append({
-            "name": spec["name"],
+        tool_path = os.path.abspath(os.path.join(args.tools_dir or ".", spec["name"] + ".py"))
+        base = {
             "description": spec["description"],
-            "parameters": spec.get("parameters", []),
-            "path": os.path.abspath(os.path.join(args.tools_dir or ".", spec["name"] + ".py")),
+            "path": tool_path,
             "auth_env_var": spec.get("auth_env_var", ""),
             "timeout_seconds": int(spec.get("timeout_seconds", 30)),
-        })
+        }
+        actions = spec.get("actions", []) or []
+        workflows = spec.get("workflows", []) or []
+        if str(spec.get("version", "1")) == "2" and (actions or workflows):
+            # v2: expose each action and workflow as its own MCP tool; the
+            # server injects the action name when it calls the generated tool.
+            top_params = list(spec.get("parameters", []))
+            for action in actions:
+                params = list(top_params) + list(action.get("parameters", []))
+                entries.append(dict(base, name="%s-%s" % (spec["name"], action["name"]),
+                                    description=action.get("description") or spec["description"],
+                                    parameters=params, action=action["name"]))
+            for flow in workflows:
+                entries.append(dict(base, name="%s-%s" % (spec["name"], flow["name"]),
+                                    description=flow.get("description") or spec["description"],
+                                    parameters=list(top_params), action=flow["name"]))
+        else:
+            entries.append(dict(base, name=spec["name"], parameters=spec.get("parameters", [])))
     if args.tools_dir:
         for fname in sorted(os.listdir(args.tools_dir)):
             if fname.endswith((".py", ".sh")) and fname not in {os.path.basename(e["path"]) for e in entries}:

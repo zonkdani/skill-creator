@@ -13,6 +13,16 @@ API (`tests/fixtures/mock_api.py`, bound to 127.0.0.1 only).
 2. **Integration (`--mock`):** happy-path call against the mock API, structured
    JSON output check (`ok`/`data` shape), and an error-path call (unknown
    subject returns a structured error, not a traceback).
+3. **Regression (`--regression --spec <spec.json>`, v2):** runs the spec's
+   `regression_tests` cases against the tool and compares structured output.
+   Each case is `{name, input, expect}` where `expect` has `ok` (bool) and
+   optionally `data_path` (dot-path into the output) with `equals` (exact),
+   `min` (numeric lower bound), or `exists` (bool), plus `error_code` for
+   failure cases. Run regression before and after every update: a new version
+   that breaks an old case fails the suite. Regression cases may target a
+   live endpoint — that is the spec author's explicit choice; prefer the
+   loopback fixtures (`tests/fixtures/mock_api.py`, `tests/fixtures/mock_rpc.py`)
+   whenever the behavior can be checked locally.
 
 ## Debugging
 

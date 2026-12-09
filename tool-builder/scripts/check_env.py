@@ -12,6 +12,7 @@ RUNTIMES = {
     "bash": lambda: _version(["bash", "--version"]),
     "node": lambda: _version(["node", "--version"]),
     "npm": lambda: _version(["npm", "--version"]),
+    "pip": lambda: _version([sys.executable, "-m", "pip", "--version"]),
     "jq": lambda: _version(["jq", "--version"]),
     "zip": lambda: shutil.which("zip") is not None,
     "git": lambda: _version(["git", "--version"]),
