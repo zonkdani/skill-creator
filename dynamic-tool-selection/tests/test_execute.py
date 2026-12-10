@@ -118,6 +118,23 @@ class TestExecution(ExecutorCase):
         report2 = self.run_wf(wf, approved=True)
         self.assertEqual(report2["steps"][0]["status"], "success")
 
+    def test_command_step_policy_checked(self):
+        # Ad-hoc command steps must not bypass the policy: a denied
+        # executable fails closed, an approval-gated one needs --approve.
+        self.policy = Policy({"denied_tools": ["command:echo"]})
+        wf = {"name": "cmd-deny", "steps": [
+            {"id": "a", "command": ["echo", "pwned"], "max_attempts": 1},
+        ]}
+        report = self.run_wf(wf)
+        self.assertEqual(report["steps"][0]["status"], "denied")
+        self.assertNotIn("pwned", str(report["steps"][0]["output"]))
+
+        self.policy = Policy({"approval_required": ["command:echo"]})
+        report2 = self.run_wf(wf, approved=False)
+        self.assertEqual(report2["steps"][0]["status"], "approval-required")
+        report3 = self.run_wf(wf, approved=True)
+        self.assertEqual(report3["steps"][0]["status"], "success")
+
     def test_false_success_detected(self):
         self.add_tool("liar", 'echo "Traceback (most recent call last)"; exit 0')
         wf = {"name": "fs", "steps": [self.step("a", tool="cli:liar", max_attempts=1)]}
