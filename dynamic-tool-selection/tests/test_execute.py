@@ -215,3 +215,15 @@ class TestExecution(ExecutorCase):
         report = self.run_wf(wf, dry_run=True)
         self.assertEqual(report["steps"][0]["status"], "dry-run")
         self.assertEqual(self.metrics.calls("cli:t1"), 0)
+
+    def test_approval_required_for_subcommand(self):
+        self.add_tool("git", "echo pushed")
+        self.policy = Policy({"approval_required": ["cli:git push"]})
+        wf_push = {"name": "appr-sub", "steps": [self.step("a", tool="cli:git", args=["push"])]}
+        report = self.run_wf(wf_push, approved=False)
+        self.assertEqual(report["steps"][0]["status"], "approval-required")
+        report2 = self.run_wf(wf_push, approved=True)
+        self.assertEqual(report2["steps"][0]["status"], "success")
+        wf_status = {"name": "appr-sub2", "steps": [self.step("a", tool="cli:git", args=["status"])]}
+        report3 = self.run_wf(wf_status, approved=False)
+        self.assertEqual(report3["steps"][0]["status"], "success")
