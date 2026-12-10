@@ -1,0 +1,29 @@
+# Network Diagnostic Report
+
+- Date (UTC): {{DATE}}
+- Target: {{TARGET}}
+- Goal: {{GOAL}}
+
+## Observed facts
+
+- Public IP: {{PUBLIC_IP}}
+- ASN / org / country: {{ASN_INFO}}
+- Reputation summary: {{REPUTATION}}
+- DNS result: {{DNS_SUMMARY}}
+- HTTP probe: status {{STATUS}}, classification {{CLASSIFICATION}}
+- Rate-limit headers: {{RATE_LIMIT_HEADERS}}
+- External vantage point (if authorized and used): {{VANTAGE_RESULT}}
+
+## Classification
+
+{{BLOCK_CLASSIFICATION}}
+
+## Recommended next steps
+
+{{NEXT_STEPS}}
+
+## Compliance note
+
+All checks were single, read-only probes. No blocks, bans, security controls,
+or rate limits were bypassed; any rate limit will be honored for the indicated
+wait time.
