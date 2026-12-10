@@ -1,0 +1,30 @@
+{
+  "name": "example-pipeline",
+  "task": "gather data with jq and summarize it",
+  "steps": [
+    {
+      "id": "collect",
+      "command": ["echo", "{\"status\": \"ok\", \"items\": 3}"],
+      "expect": {"json": true, "contains": "ok"},
+      "depends_on": []
+    },
+    {
+      "id": "extract",
+      "command": ["jq", "-n", "{\"status\": \"ok\"}"],
+      "depends_on": ["collect"],
+      "expect": {"json": true, "contains": "ok"},
+      "auto_fallback": true,
+      "max_attempts": 2
+    },
+    {
+      "id": "parallel-a",
+      "command": ["echo", "branch-a"],
+      "depends_on": ["extract"]
+    },
+    {
+      "id": "parallel-b",
+      "command": ["echo", "branch-b"],
+      "depends_on": ["extract"]
+    }
+  ]
+}

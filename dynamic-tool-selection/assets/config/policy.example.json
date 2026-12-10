@@ -1,0 +1,7 @@
+{
+  "denied_tools": [],
+  "denied_prefixes": [],
+  "approval_required": ["cli:git push", "delete", "financial", "deploy"],
+  "allowed_paths": ["~/"],
+  "max_parallel": 4
+}
