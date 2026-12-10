@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dynamic-tool-selection workflow",
+  "type": "object",
+  "required": ["steps"],
+  "properties": {
+    "name": {"type": "string"},
+    "task": {"type": "string"},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "tool": {"type": "string"},
+          "command": {"type": "array", "items": {"type": ["string", "number", "boolean"]}},
+          "args": {"type": "array"},
+          "depends_on": {"type": "array", "items": {"type": "string"}},
+          "description": {"type": "string"},
+          "expect": {
+            "type": "object",
+            "properties": {
+              "min_bytes": {"type": "integer", "minimum": 0},
+              "contains": {"type": "string"},
+              "not_contains": {"type": "string"},
+              "json": {"type": "boolean"},
+              "nonempty": {"type": "boolean"}
+            }
+          },
+          "fallback": {"type": "array", "items": {"type": "string"}},
+          "auto_fallback": {"type": "boolean"},
+          "max_attempts": {"type": "integer", "minimum": 1},
+          "timeout": {"type": "number", "exclusiveMinimum": 0}
+        },
+        "anyOf": [
+          {"required": ["tool"]},
+          {"required": ["command"]}
+        ]
+      }
+    }
+  }
+}

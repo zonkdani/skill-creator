@@ -1,0 +1,15 @@
+{
+  "state_dir": "~/.muse/dynamic-tool-selection",
+  "skills_dirs": ["~/.muse/skills", "~/.config/muse/skills", "./skills"],
+  "cli_allowlist": ["git", "python3", "node", "jq", "zip", "unzip", "curl", "gh", "grep"],
+  "mcp_config_paths": ["~/.muse/mcp.json", "~/.config/muse/mcp.json", "./mcp.json"],
+  "weights": {
+    "capability": 0.5,
+    "reliability": 0.2,
+    "latency": 0.15,
+    "cost": 0.15
+  },
+  "token_budget": 20000,
+  "max_parallel": 4,
+  "policy_path": "assets/config/policy.example.json"
+}
