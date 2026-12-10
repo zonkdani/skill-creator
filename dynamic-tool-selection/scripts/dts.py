@@ -134,8 +134,10 @@ def cmd_run(args):
         wf = json.load(fh)
     report = run_workflow(
         wf, reg, metrics, policy, sdir,
+        run_id=args.run_id,
         resume=args.resume, dry_run=args.dry_run, approved=args.approve,
         token_budget=cfg.get("token_budget"),
+        max_parallel=cfg.get("max_parallel"),
     )
     _emit(report, args.json)
     return 0 if report["status"] in ("success", "partial") else 1
@@ -191,6 +193,10 @@ def main(argv=None):
     p = sub.add_parser("run", help="Execute a workflow JSON file")
     p.add_argument("--workflow", required=True)
     p.add_argument("--resume", action="store_true", help="Resume from checkpoint")
+    p.add_argument("--run-id", default=None,
+                   help="Run id for the checkpoint/log (required with --resume to "
+                        "continue a previous run; without it each run gets a fresh id "
+                        "and --resume cannot find the earlier checkpoint)")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--approve", action="store_true", help="Explicit approval for approval-gated actions")
     p.add_argument("--json", action="store_true")
