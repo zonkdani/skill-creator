@@ -124,8 +124,11 @@ def _execute_step(step, reg, policy, metrics, ctx, approved, token_budget):
         try:
             if policy and current:
                 policy.check(current, action="execute", approved=approved)
-            elif policy and not current:
-                pass  # ad-hoc command steps are allowed by default
+            elif policy and command:
+                # Ad-hoc command steps are policy-checked too, against
+                # "command:<executable>", so a workflow cannot silently
+                # bypass a denial or approval gate via a raw command.
+                policy.check("command:" + str(command[0]), action="execute", approved=approved)
         except PermissionDenied as exc:
             return _result(step, "denied", str(exc), attempts, 0.0, tool_id=current)
         except ApprovalRequired as exc:
