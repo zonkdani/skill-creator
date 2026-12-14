@@ -1,0 +1,7 @@
+{
+  "name": "monte-carlo-pi-estimation",
+  "kind": "monte-carlo-pi",
+  "hypothesis": "A seeded Monte Carlo estimate of pi with n=200000 lies within 5 standard errors of the true value.",
+  "falsification_criterion": "The estimate deviates from pi by more than 5 standard errors (z > 5).",
+  "params": {"n": 200000, "seed": 42}
+}

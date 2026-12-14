@@ -1,0 +1,10 @@
+{
+  "name": "welch-t-treatment-vs-control",
+  "kind": "welch-t",
+  "hypothesis": "Treatment group mean differs from control (two-sided, alpha=0.05).",
+  "falsification_criterion": "p >= 0.05 (no significant difference detected).",
+  "params": {
+    "a": [5.1, 4.9, 5.3, 5.0, 5.2, 4.8, 5.1, 5.4, 4.9, 5.0],
+    "b": [4.2, 4.4, 4.1, 4.3, 4.0, 4.5, 4.2, 4.1, 4.3, 4.2]
+  }
+}
