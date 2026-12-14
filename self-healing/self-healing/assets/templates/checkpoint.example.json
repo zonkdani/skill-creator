@@ -1,0 +1,14 @@
+{
+  "id": "20250101-120000-3f9a1b2c",
+  "created": "2025-01-01T12:00:00Z",
+  "label": "pre-repair backup for: python3 scripts/build.py",
+  "root": "/workspace/project",
+  "files": [
+    {
+      "path": "/workspace/project/config.json",
+      "rel": "config.json",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 128
+    }
+  ]
+}

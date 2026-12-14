@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "signature": "rate_limit:9f2c1a7b3d",
+      "category": "rate_limit",
+      "solution": "backoff_retry with 2s base delay and serialized requests",
+      "attempts": 5,
+      "successes": 4,
+      "created": "2025-01-01T10:00:00Z",
+      "last_seen": "2025-01-03T09:30:00Z"
+    },
+    {
+      "signature": "dependency_error:1c4d5e6f70",
+      "category": "dependency_error",
+      "solution": "stdlib_fallback: replaced third-party parser with json module",
+      "attempts": 2,
+      "successes": 2,
+      "created": "2025-01-02T11:00:00Z",
+      "last_seen": "2025-01-02T11:05:00Z"
+    }
+  ]
+}
