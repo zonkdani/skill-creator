@@ -1,0 +1,7 @@
+{
+  "name": "z3-triangle-parity",
+  "kind": "z3-prove",
+  "hypothesis": "For all integers x, y: (x + y) == (y + x).",
+  "falsification_criterion": "Z3 finds a countermodel (claim invalid).",
+  "params": {"claim": "x + y == y + x", "symbols": ["x", "y"]}
+}

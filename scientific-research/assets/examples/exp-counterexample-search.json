@@ -1,0 +1,7 @@
+{
+  "name": "counterexample-primes-even",
+  "kind": "counterexample",
+  "hypothesis": "False conjecture under test: 'every prime greater than 2 is even'.",
+  "falsification_criterion": "The search finds no odd prime below the limit (it must find one, e.g. 3).",
+  "params": {"kind": "even-primes", "limit": 10000}
+}

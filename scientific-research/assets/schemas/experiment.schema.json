@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Scientific Research Experiment Spec",
+  "type": "object",
+  "required": ["name", "kind"],
+  "properties": {
+    "name": {"type": "string", "description": "Unique experiment name recorded in history"},
+    "kind": {
+      "type": "string",
+      "enum": ["monte-carlo-pi", "rk4-exp", "welch-t", "regression", "grid-search",
+               "counterexample", "lamport-sign-verify", "merkle", "lwe-demo", "z3-prove"]
+    },
+    "hypothesis": {"type": "string", "description": "Testable statement this experiment addresses"},
+    "falsification_criterion": {"type": "string", "description": "Observation that would refute the hypothesis"},
+    "params": {"type": "object", "description": "Kind-specific parameters; seeds must be fixed here"},
+    "budget": {"type": "object", "properties": {
+      "max_wall_seconds": {"type": "number"},
+      "max_experiments": {"type": "integer"}}}
+  }
+}

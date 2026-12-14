@@ -1,0 +1,7 @@
+{
+  "name": "rk4-exponential-growth",
+  "kind": "rk4-exp",
+  "hypothesis": "RK4 integration of dy/dt = y, y(0)=1, to t=1 matches the closed form e within 1e-9.",
+  "falsification_criterion": "Absolute error vs e exceeds 1e-9.",
+  "params": {"y0": 1.0, "t1": 1.0, "steps": 2000}
+}
