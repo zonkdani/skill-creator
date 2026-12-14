@@ -94,3 +94,19 @@ class TestDiscovery(TempDirCase, __import__("unittest").TestCase):
         added = discovery.refresh_new_skills(reg, cfg)
         self.assertEqual(set(added), {"skill:skill-b", "script:skill-b/helper.py"})
         self.assertEqual(len(reg["capabilities"]), 4)  # skill-a + script, skill-b + script
+
+    def test_load_config_preserves_extra_keys(self):
+        cfg_path = write_json(os.path.join(self.dir, "cfg.json"), {
+            "state_dir": "/tmp/dts-state",
+            "skills_dirs": ["/tmp/skills"],
+            "weights": {"capability": 0.9},
+            "token_budget": 1234,
+            "max_parallel": 2,
+            "policy_path": "/tmp/policy.json",
+        })
+        cfg = discovery.load_config(cfg_path)
+        self.assertEqual(cfg["state_dir"], "/tmp/dts-state")
+        self.assertEqual(cfg["weights"], {"capability": 0.9})
+        self.assertEqual(cfg["token_budget"], 1234)
+        self.assertEqual(cfg["max_parallel"], 2)
+        self.assertEqual(cfg["policy_path"], "/tmp/policy.json")

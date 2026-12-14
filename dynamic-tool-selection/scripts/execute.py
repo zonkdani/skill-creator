@@ -121,14 +121,20 @@ def _execute_step(step, reg, policy, metrics, ctx, approved, token_budget):
                 attempts.append({"tool": current, "status": "skipped", "reason": "loop prevention: already attempted"})
                 break
             visited.add(key)
+        # The action is the subcommand (first arg) when present, matching
+        # Policy.check's intended semantics: e.g. "cli:git push" gates the
+        # push subcommand, not every git invocation. Without args it is
+        # "execute". Previously the executor always passed "execute", so
+        # subcommand patterns in the policy could never match.
+        action = str(args[0]) if args else "execute"
         try:
             if policy and current:
-                policy.check(current, action="execute", approved=approved)
+                policy.check(current, action=action, approved=approved)
             elif policy and command:
                 # Ad-hoc command steps are policy-checked too, against
                 # "command:<executable>", so a workflow cannot silently
                 # bypass a denial or approval gate via a raw command.
-                policy.check("command:" + str(command[0]), action="execute", approved=approved)
+                policy.check("command:" + str(command[0]), action=action, approved=approved)
         except PermissionDenied as exc:
             return _result(step, "denied", str(exc), attempts, 0.0, tool_id=current)
         except ApprovalRequired as exc:

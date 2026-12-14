@@ -239,8 +239,15 @@ def discover_mcp(config_paths):
 
 
 def default_config():
-    """Default discovery configuration; overridable via dts.config JSON."""
+    """Default discovery configuration; overridable via dts.config JSON.
+
+    Every key in the shipped example config must be listed here: load_config
+    only copies keys present in this dict, so a missing key would silently
+    drop the user's setting (state_dir, weights, token_budget, max_parallel,
+    policy_path were previously lost this way).
+    """
     return {
+        "state_dir": "~/.muse/dynamic-tool-selection",
         "skills_dirs": [
             os.environ.get("MUSE_SKILLS_DIR", ""),
             "~/.muse/skills",
@@ -256,6 +263,10 @@ def default_config():
             "~/.config/muse/mcp.json",
             "./mcp.json",
         ],
+        "weights": None,
+        "token_budget": None,
+        "max_parallel": 4,
+        "policy_path": None,
     }
 
 
