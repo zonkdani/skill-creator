@@ -1,0 +1,7 @@
+# No third-party runtime dependencies.
+# The proxy server is pure Python standard library (asyncio) and runs on
+# Python >= 3.11 (3.9+ works except proxied-HTTPS in `ipcheck`, which needs
+# loop.start_tls from 3.11+). Zero cost: nothing to install.
+#
+# Tests also use only the standard library (unittest):
+#   python3 -m unittest discover -s tests -v

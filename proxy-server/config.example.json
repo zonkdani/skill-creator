@@ -1,0 +1,22 @@
+{
+  "listen_host": "127.0.0.1",
+  "listen_port": 8080,
+  "require_auth": true,
+  "users": {
+    "REPLACE_WITH_USERNAME": "REPLACE_WITH_HASH_FROM_python3_-m_proxyserver.genpass"
+  },
+  "connect_timeout": 10.0,
+  "handshake_timeout": 15.0,
+  "idle_timeout": 300.0,
+  "max_connections_per_client": 64,
+  "rate_limit_per_minute": 120.0,
+  "rate_burst": 20.0,
+  "block_private_destinations": true,
+  "denied_ports": [25, 135, 139, 445],
+  "allowed_domains": [],
+  "denied_domains": [],
+  "health_host": "127.0.0.1",
+  "health_port": 8081,
+  "probe_target": "example.com:80",
+  "upstream": null
+}
