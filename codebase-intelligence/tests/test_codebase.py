@@ -324,5 +324,36 @@ class TestIntegrationLocateAffected(unittest.TestCase):
             self.assertIn("shop/cart.py", paths)
 
 
+
+class TestOversizedFileLimit(unittest.TestCase):
+    """Regression: oversized files are skipped/reported, never read whole."""
+
+    def test_oversized_file_skipped_and_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "small.py").write_text("def small():\n    return 1\n", encoding="utf-8")
+            (root / "huge.py").write_text(
+                "def huge():\n    return 2\n" + "# padding\n" * 500, encoding="utf-8")
+            index = indexer.index_repository(root, max_file_size=1024)
+            huge = index["files"]["huge.py"]
+            self.assertTrue(huge["skipped"])
+            self.assertIsNone(huge["hash"])
+            self.assertEqual(huge["symbols"], [])
+            self.assertIn("exceeds limit 1024", huge["skip_reason"])
+            self.assertEqual(index["skipped_count"], 1)
+            self.assertFalse(index["files"]["small.py"]["skipped"])
+            self.assertIn("small", {s["name"] for s in index["files"]["small.py"]["symbols"]})
+            self.assertIn("skipped oversized: 1", indexer.summarize(index))
+
+    def test_default_limit_is_one_mib_and_cli_rejects_nonpositive(self):
+        self.assertEqual(indexer.MAX_FILE_SIZE_BYTES, 1024 * 1024)
+        with tempfile.TemporaryDirectory() as td:
+            import contextlib
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = indexer.main(["index", td, "--max-file-size", "0"])
+            self.assertEqual(code, 2)
+            self.assertIn("must be positive", err.getvalue())
+
 if __name__ == "__main__":
     unittest.main()

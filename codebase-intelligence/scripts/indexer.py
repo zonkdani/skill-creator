@@ -23,6 +23,10 @@ from pathlib import Path
 
 INDEX_VERSION = 1
 INDEX_FILENAME = ".codebase_index.json"
+# Files larger than this are reported as skipped instead of being read and
+# parsed. 1 MiB is far above normal hand-written Python modules while still
+# bounding memory/time on generated or vendored monsters.
+MAX_FILE_SIZE_BYTES = 1024 * 1024
 
 IGNORE_DIRS = {
     ".git", "__pycache__", "node_modules", ".venv", "venv", "env",
@@ -134,14 +138,38 @@ def parse_python_source(source: str, filename: str = "<unknown>") -> dict:
     return result
 
 
-def index_single_file(root: Path, path: Path) -> dict:
+def _skipped_entry(root: Path, path: Path, size: int, max_file_size: int) -> dict:
     rel = path.relative_to(root).as_posix()
+    return {
+        "path": rel,
+        "hash": None,
+        "size": size,
+        "is_test": is_test_file(rel),
+        "skipped": True,
+        "skip_reason": f"file size {size} bytes exceeds limit {max_file_size} bytes",
+        "parse_error": f"Skipped: file size {size} bytes exceeds limit {max_file_size} bytes",
+        "symbols": [],
+        "imports": [],
+    }
+
+
+def index_single_file(root: Path, path: Path, max_file_size: int = MAX_FILE_SIZE_BYTES) -> dict:
+    if max_file_size <= 0:
+        raise ValueError("max_file_size must be positive")
+    rel = path.relative_to(root).as_posix()
+    size = path.stat().st_size
+    if size > max_file_size:
+        return _skipped_entry(root, path, size, max_file_size)
     raw = path.read_bytes()
+    # Re-check after reading in case the file grew between stat and read.
+    if len(raw) > max_file_size:
+        return _skipped_entry(root, path, len(raw), max_file_size)
     entry = {
         "path": rel,
         "hash": hash_bytes(raw),
         "size": len(raw),
         "is_test": is_test_file(rel),
+        "skipped": False,
         "parse_error": None,
         "symbols": [],
         "imports": [],
@@ -194,12 +222,15 @@ def save_index(index: dict, index_file: Path) -> None:
     os.replace(tmp, index_file)
 
 
-def index_repository(root, index_file=None, incremental: bool = True) -> dict:
+def index_repository(root, index_file=None, incremental: bool = True,
+                     max_file_size: int = MAX_FILE_SIZE_BYTES) -> dict:
     """Build (or incrementally update) the index for a repository root.
 
     Incremental mode reuses the previous hash/symbol data for files whose
     content hash is unchanged.
     """
+    if max_file_size <= 0:
+        raise ValueError("max_file_size must be positive")
     root = Path(root).resolve()
     if index_file is None:
         index_file = root / INDEX_FILENAME
@@ -213,20 +244,30 @@ def index_repository(root, index_file=None, incremental: bool = True) -> dict:
     for path in iter_source_files(root):
         rel = path.relative_to(root).as_posix()
         try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > max_file_size:
+            # Never read/hash oversized files; report them as skipped.
+            files[rel] = _skipped_entry(root, path, size, max_file_size)
+            continue
+        try:
             current_hash = hash_file(path)
         except OSError:
             continue
         old = prev_files.get(rel)
-        if incremental and old and old.get("hash") == current_hash:
+        if incremental and old and old.get("hash") == current_hash and not old.get("skipped"):
             files[rel] = old
         else:
-            files[rel] = index_single_file(root, path)
+            files[rel] = index_single_file(root, path, max_file_size=max_file_size)
 
     index = {
         "version": INDEX_VERSION,
         "root": str(root),
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "file_count": len(files),
+        "skipped_count": sum(1 for e in files.values() if e.get("skipped")),
+        "max_file_size": max_file_size,
         "files": files,
     }
     save_index(index, index_file)
@@ -259,11 +300,12 @@ def search_paths(index: dict, query: str) -> list:
 def summarize(index: dict) -> str:
     files = index.get("files", {})
     tests = sum(1 for e in files.values() if e.get("is_test"))
-    errors = sum(1 for e in files.values() if e.get("parse_error"))
+    skipped = sum(1 for e in files.values() if e.get("skipped"))
+    errors = sum(1 for e in files.values() if e.get("parse_error") and not e.get("skipped"))
     symbols = sum(len(e.get("symbols", [])) for e in files.values())
     lines = [
         f"root: {index.get('root')}",
-        f"files indexed: {index.get('file_count')} (tests: {tests}, parse errors: {errors})",
+        f"files indexed: {index.get('file_count')} (tests: {tests}, skipped oversized: {skipped}, parse errors: {errors})",
         f"symbols: {symbols}",
         f"generated: {index.get('generated_at')}",
     ]
@@ -275,7 +317,12 @@ def _cmd_index(args) -> int:
     if not root.is_dir():
         print(f"error: '{root}' is not a directory", file=sys.stderr)
         return 2
-    index = index_repository(root, index_file=args.index_file, incremental=not args.no_incremental)
+    if args.max_file_size <= 0:
+        print("error: --max-file-size must be positive", file=sys.stderr)
+        return 2
+    index = index_repository(root, index_file=args.index_file,
+                             incremental=not args.no_incremental,
+                             max_file_size=args.max_file_size)
     if args.json:
         print(json.dumps(index, indent=2, sort_keys=True))
     else:
@@ -319,7 +366,8 @@ def _cmd_report(args) -> int:
         for rel in sorted(index.get("files", {})):
             e = index["files"][rel]
             flag = " (test)" if e.get("is_test") else ""
-            err = f" ERROR:{e['parse_error']}" if e.get("parse_error") else ""
+            err = f" SKIPPED:{e.get('skip_reason')}" if e.get("skipped") else (
+                f" ERROR:{e['parse_error']}" if e.get("parse_error") else "")
             print(f"  {rel}{flag}  symbols={len(e.get('symbols', []))} imports={len(e.get('imports', []))}{err}")
     return 0
 
@@ -335,6 +383,9 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("root", help="Repository root directory")
     pi.add_argument("--index-file", default=None, help="Path to the index JSON file")
     pi.add_argument("--no-incremental", action="store_true", help="Rebuild from scratch")
+    pi.add_argument("--max-file-size", type=int, default=MAX_FILE_SIZE_BYTES,
+                    help="Skip (and report) files larger than this many bytes "
+                         f"(default: {MAX_FILE_SIZE_BYTES})")
     pi.add_argument("--json", action="store_true", help="Emit full index as JSON")
     pi.set_defaults(func=_cmd_index)
 
