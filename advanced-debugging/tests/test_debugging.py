@@ -249,5 +249,73 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(json.loads(buf.getvalue())["classification"]["category"], "logic_error")
 
 
+UNITTEST_OUTPUT = """F
+======================================================================
+FAIL: test_add (test_calc.T.test_add)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/bugproj/test_calc.py", line 5, in test_add
+    self.assertEqual(add(2, 3), 5)
+AssertionError: -1 != 5
+
+----------------------------------------------------------------------
+Ran 1 test in 0.001s
+
+FAILED (failures=1)
+"""
+
+
+class TestUnittestOutputAndRedactionRegressions(unittest.TestCase):
+    """Regressions: AssertionError read as FAILED; secret redaction leaks."""
+
+    def test_unittest_output_assertion_error(self):
+        p = trace_parser.parse_trace(UNITTEST_OUTPUT)
+        self.assertEqual(p["exception_type"], "AssertionError")
+        self.assertIn("-1 != 5", p["exception_message"])
+        c = ec.classify_exception(p["exception_type"], p["exception_message"], p["frames"])
+        self.assertEqual(c["category"], "logic_error")
+
+    def test_raw_traceback_still_assertion_error(self):
+        p = trace_parser.parse_trace(PY_TRACEBACK)
+        self.assertEqual(p["exception_type"], "AssertionError")
+
+    def test_redaction_common_secret_formats(self):
+        fake = "sk-FAKE0123456789abcdefFAKE"
+        fake2 = "FAKE0123456789abcdefFAKE0123456789ab"
+        formats = [
+            f"api_key = '{fake}'",
+            f"api_key={fake}",
+            f"API_KEY: {fake}",
+            f'{{"api_key": "{fake}"}}',
+            f"Authorization: Bearer {fake}",
+            f"key {fake} dipakai",
+            f"MISTRAL_API_KEY={fake2}",
+            f"api_key = '{fake2}'",
+            "password=hunter2hunter2",
+            "passphrase=hunter2hunter2",
+            f'{{"password": "{fake2}"}}',
+        ]
+        for text in formats:
+            out = fh.redact(text)
+            self.assertNotIn(fake, out, text)
+            self.assertNotIn(fake2, out, text)
+            self.assertNotIn("hunter2hunter2", out, text)
+
+    def test_redaction_leaves_ordinary_prose(self):
+        text = "token expired; secret recipe; password reset failed"
+        self.assertEqual(fh.redact(text), text)
+
+    def test_record_redacts_every_field(self):
+        fake = "sk-FAKE0123456789abcdefFAKE"
+        with tempfile.TemporaryDirectory() as td:
+            hist = Path(td) / "history.json"
+            fh.record_attempt(
+                hist, f"sig api_key={fake}", f"cat {fake}", "failed",
+                hypothesis=f"mungkin api_key={fake} salah",
+                note=f'config {{"api_key": "{fake}"}}')
+            stored = hist.read_text(encoding="utf-8")
+            self.assertNotIn(fake, stored)
+
+
 if __name__ == "__main__":
     unittest.main()

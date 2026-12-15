@@ -40,43 +40,67 @@ def phase_red(target, root=None) -> dict:
     }
 
 
-def phase_green(target, root=None) -> dict:
-    """GREEN: run tests; success criterion = tests run, zero failures/errors."""
+def _integrity_check(root, baseline_snapshot):
+    """Compare current test files against a baseline snapshot, if given."""
+    if baseline_snapshot is None:
+        return None
+    snap_root = root if root else "."
+    current = ti.snapshot_test_files(snap_root)
+    return ti.compare_snapshots(baseline_snapshot, current)
+
+
+def phase_green(target, root=None, baseline_snapshot=None) -> dict:
+    """GREEN: tests pass (passed > 0) and, with a baseline snapshot, test
+    integrity holds: no removed files, no weakened/removed assertions."""
     a = ra.run_unittest(target, root=root)
+    integrity = _integrity_check(root, baseline_snapshot)
     ok = (not a.get("zero_tests")) and a.get("success")
-    return {
+    if integrity is not None:
+        ok = ok and integrity["integrity_ok"]
+    result = {
         "phase": "GREEN",
-        "criteria": "all tests pass and tests_run > 0",
+        "criteria": "at least one test passes, zero failures/errors, "
+                    "and test integrity holds vs baseline snapshot",
         "met": ok,
         "analysis": _slim(a),
     }
+    if integrity is not None:
+        result["integrity"] = integrity
+    return result
 
 
-def phase_refactor(target, root=None, baseline=None) -> dict:
+def phase_refactor(target, root=None, baseline=None, baseline_snapshot=None) -> dict:
     """REFACTOR: full suite still passes; behavior preserved vs baseline."""
     a = ra.run_unittest(target, root=root)
+    integrity = _integrity_check(root, baseline_snapshot)
     ok = (not a.get("zero_tests")) and a.get("success")
+    if integrity is not None:
+        ok = ok and integrity["integrity_ok"]
     preserved = True
     if baseline is not None:
         preserved = baseline.get("tests_run") == a.get("tests_run") and a.get("success")
-    return {
+    result = {
         "phase": "REFACTOR",
         "criteria": "full suite passes and test count preserved",
         "met": ok and preserved,
         "behavior_preserved": preserved,
         "analysis": _slim(a),
     }
+    if integrity is not None:
+        result["integrity"] = integrity
+    return result
 
 
 def _slim(a: dict) -> dict:
     return {k: a.get(k) for k in ("tests_run", "passed", "failures", "errors", "skipped", "success", "zero_tests")}
 
 
-def full_cycle(target, root=None) -> dict:
+def full_cycle(target, root=None, baseline_snapshot=None) -> dict:
     """Run RED then GREEN then REFACTOR and report the full cycle."""
     red = phase_red(target, root=root)
-    green = phase_green(target, root=root)
-    refactor = phase_refactor(target, root=root, baseline=green["analysis"])
+    green = phase_green(target, root=root, baseline_snapshot=baseline_snapshot)
+    refactor = phase_refactor(target, root=root, baseline=green["analysis"],
+                              baseline_snapshot=baseline_snapshot)
     return {
         "target": str(target),
         "phases": [red, green, refactor],
@@ -105,11 +129,16 @@ def build_parser() -> argparse.ArgumentParser:
         sp = sub.add_parser(name)
         sp.add_argument("target")
         sp.add_argument("--root", default=None)
+        sp.add_argument("--baseline", default=None,
+                        help="Baseline snapshot JSON from test_integrity.py snapshot "
+                             "(green/refactor: weakened assertions fail the phase)")
         sp.add_argument("--json", action="store_true")
-        sp.set_defaults(_fn=fn)
+        sp.set_defaults(_fn=fn, _phase=name)
     sc = sub.add_parser("cycle", help="Run the full cycle.")
     sc.add_argument("target")
     sc.add_argument("--root", default=None)
+    sc.add_argument("--baseline", default=None,
+                    help="Baseline snapshot JSON from test_integrity.py snapshot")
     sc.add_argument("--json", action="store_true")
     sc.set_defaults(_fn=None, _cycle=True)
     return p
@@ -123,14 +152,24 @@ def _emit(result, as_json) -> int:
             print(f"cycle for {result['target']}: red={result['red_met']} green={result['green_met']} refactor={result['refactor_met']}")
         else:
             print(f"{result['phase']}: met={result['met']} tests_run={result['analysis'].get('tests_run')} failures={result['analysis'].get('failures')}")
-    return 0
+    if "phases" in result:
+        return 0 if result.get("cycle_complete") else 1
+    return 0 if result.get("met") else 1
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    baseline_snapshot = None
+    if getattr(args, "baseline", None):
+        baseline_snapshot = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
     if getattr(args, "_cycle", False):
-        return _emit(full_cycle(args.target, root=args.root), args.json)
-    result = args._fn(args.target, root=args.root)
+        return _emit(full_cycle(args.target, root=args.root,
+                                baseline_snapshot=baseline_snapshot), args.json)
+    if args._phase == "red":
+        result = args._fn(args.target, root=args.root)
+    else:
+        result = args._fn(args.target, root=args.root,
+                          baseline_snapshot=baseline_snapshot)
     return _emit(result, args.json)
 
 

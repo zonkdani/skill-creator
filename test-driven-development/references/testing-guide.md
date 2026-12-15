@@ -22,14 +22,21 @@ Panduan siklus TDD dan integritas tes.
 
 ## Integritas tes (SHA-256)
 
-- `snapshot` menyimpan hash SHA-256 tiap berkas tes.
-- `compare` antar snapshot mendeteksi tes yang ditambah, dihapus, atau diubah.
-- Pelemahan assertion dideteksi dengan membandingkan profil `assert*`
-  (mis. `assertEqual` menurun atau diganti `assertTrue`).
+- `snapshot` menyimpan hash SHA-256, profil assertion, dan fingerprint tiap
+  assertion untuk tiap berkas tes.
+- `compare` antar snapshot mendeteksi tes yang ditambah, dihapus, atau diubah,
+  dan GAGAL (`integrity_ok: false`, exit 1) bila berkas tes hilang atau
+  assertion dihapus/dilemahkan/diubah — termasuk mengubah nilai yang
+  diharapkan. Menambah tes/assertion tetap lolos. Snapshot lama yang hanya
+  berisi hash: berkas yang berubah tidak bisa diverifikasi dan menggagalkan
+  integritas (fail closed); ambil snapshot baru.
+- `tdd_workflow.py green/refactor/cycle --baseline snap.json` menegakkan
+  integritas yang sama di dalam fase GREEN/REFACTOR.
 
 ## Deteksi
 
 - **Missing**: tidak ada berkas tes yang mengacu nama modul.
 - **Skipped**: decorator `@skip*` atau `self.skipTest(...)`.
-- **Zero tests**: `result_analyzer` selalu menandai `tests_run == 0` sebagai
+- **Zero tests / all skipped**: `result_analyzer` selalu menandai
+  `tests_run == 0` maupun run dengan `passed == 0` (semua di-skip) sebagai
   `fail`, bukan sukses.

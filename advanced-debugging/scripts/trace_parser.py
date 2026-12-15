@@ -52,14 +52,40 @@ def parse_python_traceback(text: str, root: str | None = None) -> dict:
 
     exc_type = "UnknownError"
     exc_msg = ""
-    non_empty = [ln for ln in lines if ln.strip()]
-    if non_empty:
-        last = non_empty[-1]
-        if not last.startswith(("Traceback", "File ")) and not last[0].isspace():
-            em = EXC_LINE_RE.match(last.strip())
-            if em and em.group("type"):
-                exc_type = em.group("type")
-                exc_msg = em.group("msg").strip()
+    # unittest output ends with a footer (Ran N tests / FAILED / OK /
+    # separators / FAIL: headers), so the last line is NOT the exception.
+    # Scan from the bottom for the last plausible exception line instead.
+    footer_re = re.compile(
+        r"^(FAILED\b.*|OK\b.*|Ran \d+ tests?\b.*|[-=]{3,}|(FAIL|ERROR):\s.*|"
+        r"Traceback \(most recent call last\):?|During handling of the above "
+        r"exception.*|The above exception was the direct cause.*)$")
+    known_exc = {
+        "AssertionError", "ValueError", "TypeError", "KeyError", "IndexError",
+        "AttributeError", "NameError", "ImportError", "ModuleNotFoundError",
+        "RuntimeError", "OSError", "IOError", "FileNotFoundError",
+        "PermissionError", "TimeoutError", "ConnectionError", "SyntaxError",
+        "IndentationError", "ZeroDivisionError", "StopIteration",
+        "NotImplementedError", "RecursionError", "MemoryError", "Exception",
+        "KeyboardInterrupt", "SystemExit", "GeneratorExit",
+    }
+    candidates = []
+    for ln in lines:
+        s = ln.strip()
+        if not s or ln[:1].isspace() or footer_re.match(s) or s.startswith("File "):
+            continue
+        em = EXC_LINE_RE.match(s)
+        if em and em.group("type"):
+            candidates.append((em.group("type"), em.group("msg").strip()))
+    chosen = None
+    for typ, msg in reversed(candidates):
+        base = typ.rsplit(".", 1)[-1]
+        if base in known_exc or base.endswith(("Error", "Exception", "Warning")):
+            chosen = (typ, msg)
+            break
+    if chosen is None and candidates:
+        chosen = candidates[-1]
+    if chosen:
+        exc_type, exc_msg = chosen
     return {
         "language": "python",
         "frames": frames,

@@ -24,6 +24,9 @@ from pathlib import Path
 
 HISTORY_VERSION = 1
 
+# Key names may carry a prefix (MISTRAL_API_KEY, MY_SECRET_TOKEN, ...).
+_SECRET_KEY = r"[A-Za-z0-9_-]*(?:api[_-]?key|secret|password|passwd|passphrase|credential|access[_-]?key|private[_-]?key|token)"
+
 REDACTION_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S), "[PRIVATE_KEY]"),
     (re.compile(r"\b(ghp|gho|ghu|ghs|ghr|github_pat)_[0-9A-Za-z_]{20,}"), "[GITHUB_TOKEN]"),
@@ -31,7 +34,20 @@ REDACTION_PATTERNS = [
     (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "[GOOGLE_KEY]"),
     (re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}"), "[SLACK_TOKEN]"),
     (re.compile(r"\beyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{5,}"), "[JWT]"),
-    (re.compile(r"(?i)\b(api[_-]?key|secret|password|passwd|token|access[_-]?key)\b\s*[:=]\s*['\"][^'\"\s]{8,}['\"]"), r"\1=[REDACTED]"),
+    # Bare provider keys, e.g. sk-... / sk-proj-... standing alone in text.
+    (re.compile(r"\bsk-[0-9A-Za-z][0-9A-Za-z_-]{7,}"), "[REDACTED]"),
+    # JSON style: {"api_key": "value"} (quoted key and value).
+    (re.compile(r"(?i)([\"']" + _SECRET_KEY + r"[\"']\s*:\s*)[\"'][^\"']*[\"']"),
+     r"\1\"[REDACTED]\""),
+    # Quoted assignment: api_key = 'value' / MISTRAL_API_KEY="value"
+    (re.compile(r"(?i)\b(" + _SECRET_KEY + r")\b\s*[:=]\s*['\"][^'\"\s]{4,}['\"]"),
+     r"\1=[REDACTED]"),
+    # Unquoted env/colon style: api_key=value, API_KEY: value,
+    # MISTRAL_API_KEY=<32 chars>, password=value. Value must look like a
+    # credential (>= 8 non-space chars) so ordinary prose such as
+    # "token expired" or "secret: recipe" is left alone.
+    (re.compile(r"(?i)\b(" + _SECRET_KEY + r")\b\s*[:=]\s*[^\s'\"<>,;]{8,}"),
+     r"\1=[REDACTED]"),
     (re.compile(r"(?i)\b(bearer)\s+[0-9A-Za-z._-]{10,}"), r"\1 [REDACTED]"),
 ]
 
@@ -69,10 +85,12 @@ def record_attempt(path, signature: str, category: str, outcome: str,
                    hypothesis: str = "", note: str = "") -> dict:
     """Record a debugging attempt. outcome in {failed, succeeded, inconclusive}."""
     history = load_history(path)
+    # Every persisted free-text field is redacted, signature and category
+    # included: a secret pasted into any of them must not reach the file.
     entry = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "signature": signature,
-        "category": category,
+        "signature": redact(signature),
+        "category": redact(category),
         "hypothesis": redact(hypothesis),
         "outcome": outcome,
         "note": redact(note),

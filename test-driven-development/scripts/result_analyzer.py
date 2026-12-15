@@ -2,7 +2,8 @@
 """Test result analysis for TDD.
 
 Runs unittest suites in-process (no subprocess) and produces a structured
-analysis. **Zero executed tests is never classified as success.**
+analysis. **Zero executed tests is never classified as success, and neither
+is a run where every test was skipped: success requires passed > 0.**
 
 CLI:
     python3 result_analyzer.py run <test-dir-or-file> [--root PATH] [--json]
@@ -82,7 +83,9 @@ def run_unittest(target, root=None) -> dict:
     errors = len(result.errors)
     skipped = len(result.skipped)
     passed = tests_run - failures - errors - skipped
-    success = (tests_run > 0) and failures == 0 and errors == 0
+    # Skipped tests count toward tests_run in unittest, so tests_run > 0 is
+    # not enough: a run where everything was skipped proved nothing.
+    success = passed > 0 and failures == 0 and errors == 0
     return {
         "target": str(target),
         "tests_run": tests_run,
@@ -115,6 +118,9 @@ def analyze_result(analysis: dict) -> dict:
     if analysis.get("zero_tests"):
         verdict["verdict"] = "fail"
         verdict["note"] = "zero tests executed is never success"
+    elif analysis.get("passed", 0) == 0 and analysis.get("skipped", 0) > 0:
+        verdict["verdict"] = "fail"
+        verdict["note"] = "all tests skipped: no test actually passed"
     elif analysis.get("skipped", 0) > 0 and analysis.get("success"):
         verdict["note"] = f"{analysis['skipped']} test(s) skipped"
     return verdict

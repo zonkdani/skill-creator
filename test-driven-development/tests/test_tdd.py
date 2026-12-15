@@ -200,5 +200,104 @@ class TestTddWorkflow(unittest.TestCase):
             self.assertFalse(r["zero_tests_is_success"])
 
 
+class TestAllSkippedAndWeakenedRegressions(unittest.TestCase):
+    """Regressions: all-skipped success and assertion-removal success."""
+
+    def test_all_skipped_is_never_success(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "test_all_skip.py").write_text(
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    @unittest.skip('nanti')\n"
+                "    def test_a(self): self.assertEqual(1, 2)\n"
+                "    @unittest.skip('nanti')\n"
+                "    def test_b(self): self.assertEqual(3, 4)\n", encoding="utf-8")
+            a = ra.run_unittest(root / "test_all_skip.py", root=root)
+            self.assertEqual(a["passed"], 0)
+            self.assertEqual(a["skipped"], 2)
+            self.assertFalse(a["success"])
+            self.assertEqual(ra.analyze_result(a)["verdict"], "fail")
+            green = tw.phase_green(root / "test_all_skip.py", root=root)
+            self.assertFalse(green["met"])
+            import io
+            from contextlib import redirect_stdout
+            with redirect_stdout(io.StringIO()):
+                code = ra.main(["run", str(root / "test_all_skip.py")])
+            self.assertEqual(code, 1)
+
+    def _bug_project(self, root: Path) -> str:
+        (root / "calc.py").write_text(
+            "def add(a, b):\n    return a - b  # BUG\n", encoding="utf-8")
+        src = ("import unittest\nfrom calc import add\n"
+               "class T(unittest.TestCase):\n"
+               "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n")
+        (root / "test_calc.py").write_text(src, encoding="utf-8")
+        return src
+
+    def test_assertion_removed_fails_compare_and_green(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._bug_project(root)
+            snap_old = ti.snapshot_test_files(root)
+            red = tw.phase_red(root / "test_calc.py", root=root)
+            self.assertTrue(red["met"])
+            # Remove the assertion; do NOT fix the bug.
+            (root / "test_calc.py").write_text(
+                "import unittest\nfrom calc import add\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_add(self):\n        add(2, 3)\n", encoding="utf-8")
+            snap_new = ti.snapshot_test_files(root)
+            cmp_ = ti.compare_snapshots(snap_old, snap_new)
+            self.assertFalse(cmp_["integrity_ok"])
+            self.assertTrue(cmp_["weakened"])
+            old_json, new_json = root / "old.json", root / "new.json"
+            old_json.write_text(json.dumps(snap_old), encoding="utf-8")
+            new_json.write_text(json.dumps(snap_new), encoding="utf-8")
+            import io
+            from contextlib import redirect_stdout
+            with redirect_stdout(io.StringIO()):
+                code = ti.main(["compare", str(old_json), str(new_json), "--json"])
+            self.assertEqual(code, 1)
+            green = tw.phase_green(root / "test_calc.py", root=root,
+                                   baseline_snapshot=snap_old)
+            # The weakened test itself passes; integrity is what blocks GREEN.
+            self.assertTrue(green["analysis"]["success"])
+            self.assertFalse(green["met"])
+            self.assertFalse(green["integrity"]["integrity_ok"])
+
+    def test_assertion_value_edited_fails_integrity(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._bug_project(root)
+            snap_old = ti.snapshot_test_files(root)
+            # Cheat: change expected value to match the buggy output.
+            (root / "test_calc.py").write_text(
+                "import unittest\nfrom calc import add\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_add(self):\n        self.assertEqual(add(2, 3), -1)\n",
+                encoding="utf-8")
+            cmp_ = ti.compare_snapshots(snap_old, ti.snapshot_test_files(root))
+            self.assertFalse(cmp_["integrity_ok"])
+
+    def test_adding_assertions_keeps_integrity(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = self._bug_project(root)
+            snap_old = ti.snapshot_test_files(root)
+            (root / "test_calc.py").write_text(
+                src + "    def test_more(self):\n        self.assertEqual(add(1, 1), 2)\n",
+                encoding="utf-8")
+            cmp_ = ti.compare_snapshots(snap_old, ti.snapshot_test_files(root))
+            self.assertTrue(cmp_["integrity_ok"])
+
+    def test_legacy_hash_only_changed_file_unverified(self):
+        old = {"test_x.py": "aaa"}
+        new = {"test_x.py": "bbb"}
+        cmp_ = ti.compare_snapshots(old, new)
+        self.assertFalse(cmp_["integrity_ok"])
+        self.assertEqual(cmp_["unverified_changes"], ["test_x.py"])
+
+
 if __name__ == "__main__":
     unittest.main()

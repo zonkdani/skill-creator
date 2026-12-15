@@ -37,7 +37,14 @@ def hash_file(path) -> str:
 
 
 def snapshot_test_files(root) -> dict:
-    """Return {relpath: sha256} for every test file under root."""
+    """Return {relpath: {sha256, assertions, assertion_fingerprints}}.
+
+    The assertion profile is stored alongside the hash so that compare can
+    detect weakened/removed assertions, not just missing files. Older
+    snapshots that map relpath -> hash string are still accepted by
+    compare_snapshots, but a changed file without assertion data on either
+    side cannot be verified and fails integrity (fail closed).
+    """
     root = Path(root)
     snap = {}
     for dirpath, dirnames, filenames in os.walk(root):
@@ -48,9 +55,14 @@ def snapshot_test_files(root) -> dict:
                 full = Path(dirpath) / fname
                 rel = full.relative_to(root).as_posix()
                 try:
-                    snap[rel] = hash_file(full)
+                    source = full.read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
+                snap[rel] = {
+                    "sha256": sha256_text(source),
+                    "assertions": count_assertions(source),
+                    "assertion_fingerprints": assertion_fingerprints(source),
+                }
     return snap
 
 
@@ -96,6 +108,8 @@ def count_assertions(source: str) -> dict:
         return {}
     counts = {}
     for node in ast.walk(tree):
+        if isinstance(node, ast.Assert):
+            counts["assert"] = counts.get("assert", 0) + 1
         if isinstance(node, ast.Call):
             f = node.func
             if isinstance(f, ast.Attribute) and f.attr.startswith("assert"):
@@ -106,14 +120,42 @@ def count_assertions(source: str) -> dict:
     return counts
 
 
+def assertion_fingerprints(source: str) -> list:
+    """Sorted SHA-256 fingerprints of every assertion statement/call.
+
+    Fingerprints use the AST dump, so reformatting does not change them,
+    but removing an assertion or editing its expected value does. Adding
+    new assertions keeps the old fingerprints, so legitimate growth passes.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    fps = []
+    for node in ast.walk(tree):
+        is_assert = isinstance(node, ast.Assert)
+        if isinstance(node, ast.Call):
+            f = node.func
+            is_assert = (isinstance(f, ast.Attribute) and f.attr.startswith("assert")) or (
+                isinstance(f, ast.Name) and f.id in ("assertRaises",))
+        if is_assert:
+            fps.append(sha256_text(ast.dump(node)))
+    return sorted(fps)
+
+
 def detect_weakened_assertions(old_source: str, new_source: str) -> dict:
     """Compare assertion profiles between two snapshots of a test file.
 
     Flags: fewer total assertions, assertEqual/assertAlmostEqual downgraded to
-    assertTrue/assertIsNotNone, or removal of specific assert types.
+    assertTrue/assertIsNotNone, removal of specific assert types, or any
+    original assertion statement removed/edited (fingerprint loss).
     """
-    old = count_assertions(old_source)
-    new = count_assertions(new_source)
+    return _weakened_from_profiles(
+        count_assertions(old_source), count_assertions(new_source),
+        assertion_fingerprints(old_source), assertion_fingerprints(new_source))
+
+
+def _weakened_from_profiles(old: dict, new: dict, old_fp=None, new_fp=None) -> dict:
     findings = []
     strong = {"assertEqual", "assertAlmostEqual", "assertRaises", "assertDictEqual",
               "assertListEqual", "assertTupleEqual", "assertSetEqual", "assertIn"}
@@ -135,6 +177,22 @@ def detect_weakened_assertions(old_source: str, new_source: str) -> dict:
                 "type": "weaker_assert_added",
                 "detail": f"{a} increased {old.get(a, 0)} -> {new.get(a, 0)}",
             })
+    if old_fp is not None and new_fp is not None:
+        # Multiset difference: every original assertion must still be present
+        # verbatim (AST-wise). Removal or expected-value edits lose a
+        # fingerprint even when assertion counts stay the same.
+        remaining = list(new_fp)
+        lost = 0
+        for fp in old_fp:
+            if fp in remaining:
+                remaining.remove(fp)
+            else:
+                lost += 1
+        if lost:
+            findings.append({
+                "type": "assertion_removed_or_edited",
+                "detail": f"{lost} original assertion(s) removed or edited",
+            })
     return {"old": old, "new": new, "weakened": bool(findings), "findings": findings}
 
 
@@ -155,14 +213,41 @@ def detect_missing_tests(root, module_name: str) -> dict:
     return {"module": module_name, "missing": len(found) == 0, "test_files": sorted(found)}
 
 
+def _entry_hash(entry):
+    return entry.get("sha256") if isinstance(entry, dict) else entry
+
+
 def compare_snapshots(old: dict, new: dict) -> dict:
-    """Compare two {relpath: sha256} snapshots."""
+    """Compare two snapshots and enforce test integrity.
+
+    Integrity fails when a test file was removed, when assertions in a
+    changed file were weakened/removed/edited, or when a changed file has
+    no assertion profile on either side (legacy hash-only snapshot) so the
+    change cannot be verified. Adding files or adding assertions is fine.
+    """
     added = sorted(set(new) - set(old))
     removed = sorted(set(old) - set(new))
-    changed = sorted(k for k in set(old) & set(new) if old[k] != new[k])
-    unchanged = sorted(k for k in set(old) & set(new) if old[k] == new[k])
+    changed = sorted(k for k in set(old) & set(new)
+                     if _entry_hash(old[k]) != _entry_hash(new[k]))
+    unchanged = sorted(k for k in set(old) & set(new)
+                       if _entry_hash(old[k]) == _entry_hash(new[k]))
+    weakened = []
+    unverified = []
+    for rel in changed:
+        o, n = old[rel], new[rel]
+        if not (isinstance(o, dict) and isinstance(n, dict)
+                and "assertions" in o and "assertions" in n):
+            unverified.append(rel)
+            continue
+        result = _weakened_from_profiles(
+            o["assertions"], n["assertions"],
+            o.get("assertion_fingerprints"), n.get("assertion_fingerprints"))
+        if result["weakened"]:
+            weakened.append({"file": rel, "findings": result["findings"]})
+    integrity_ok = not removed and not weakened and not unverified
     return {"added": added, "removed": removed, "changed": changed,
-            "unchanged": unchanged, "integrity_ok": len(removed) == 0}
+            "unchanged": unchanged, "weakened": weakened,
+            "unverified_changes": unverified, "integrity_ok": integrity_ok}
 
 
 def build_parser() -> argparse.ArgumentParser:
