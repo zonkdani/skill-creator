@@ -28,6 +28,7 @@ Jalankan dari direktori skill ini. Gunakan argumen terpisah saat dipanggil via C
 
 ```sh
 python3 scripts/indexer.py index /path/to/repo
+python3 scripts/indexer.py index /path/to/repo --max-file-size 1048576
 python3 scripts/indexer.py search /path/to/repo calculate_total --json
 python3 scripts/indexer.py report /path/to/repo
 python3 scripts/dependency_graph.py build /path/to/repo
@@ -55,6 +56,11 @@ python3 scripts/context_builder.py /path/to/repo --query pricing --changed pkg/p
 - Keluaran CLI tersedia dalam format manusiawi dan `--json`.
 - Berkas yang rusak (SyntaxError) dilaporkan sebagai `parse_error`, tidak
   menghentikan proses.
+- Berkas Python yang lebih besar dari batas ukuran (bawaan **1 MiB** =
+  1.048.576 byte, dapat diubah dengan `--max-file-size`) **dilewati tanpa
+  dibaca/dihash** dan dilaporkan sebagai `skipped` dengan `skip_reason`;
+  ringkasan menampilkan jumlah `skipped oversized`. Naikkan batas hanya bila
+  berkas raksasa itu memang perlu diindeks.
 - Abaikan direktori umum (`__pycache__`, `node_modules`, `.git`, dll).
 - Rujuk [panduan analisis](references/analysis-guide.md) untuk detail.
 

@@ -113,7 +113,8 @@ class TestCrossSkillIntegration(unittest.TestCase):
             (root / "shop" / "pricing.py").write_text(FIXED, encoding="utf-8")
 
             # 5. Verify the corrected implementation (GREEN)
-            green = tw.phase_green(root / "tests", root=root)
+            green = tw.phase_green(root / "tests", root=root,
+                                   baseline_snapshot=red_phase["baseline_snapshot"])
             self.assertTrue(green["met"], msg=str(green["analysis"]))
             self.assertTrue(green["analysis"]["success"])
 

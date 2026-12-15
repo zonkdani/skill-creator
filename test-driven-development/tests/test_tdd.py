@@ -174,10 +174,12 @@ class TestTddWorkflow(unittest.TestCase):
             self.assertFalse(red["analysis"]["success"])
             # fix the bug
             (root / "pricing.py").write_text(FIXED_PRICING, encoding="utf-8")
-            green = tw.phase_green(root / "tests", root=root)
+            green = tw.phase_green(root / "tests", root=root,
+                                   baseline_snapshot=red["baseline_snapshot"])
             self.assertTrue(green["met"])
             self.assertTrue(green["analysis"]["success"])
-            refactor = tw.phase_refactor(root / "tests", root=root, baseline=green["analysis"])
+            refactor = tw.phase_refactor(root / "tests", root=root, baseline=green["analysis"],
+                                         baseline_snapshot=red["baseline_snapshot"])
             self.assertTrue(refactor["met"])
             self.assertTrue(refactor["behavior_preserved"])
 
@@ -298,6 +300,102 @@ class TestAllSkippedAndWeakenedRegressions(unittest.TestCase):
         self.assertFalse(cmp_["integrity_ok"])
         self.assertEqual(cmp_["unverified_changes"], ["test_x.py"])
 
+
+
+class TestMandatoryBaselineAndSubprocess(unittest.TestCase):
+    """Regressions: integrity is mandatory; tests run isolated with timeout."""
+
+    def test_green_and_refactor_without_baseline_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_project(Path(td), FIXED_PRICING)
+            green = tw.phase_green(root / "tests", root=root)
+            self.assertTrue(green["analysis"]["success"])  # tests pass...
+            self.assertFalse(green["met"])                  # ...but no baseline
+            self.assertFalse(green["integrity"]["integrity_ok"])
+            self.assertIn("baseline snapshot required", green["integrity"]["error"])
+            refactor = tw.phase_refactor(root / "tests", root=root)
+            self.assertFalse(refactor["met"])
+            empty = tw.phase_green(root / "tests", root=root, baseline_snapshot={})
+            self.assertFalse(empty["met"])
+
+    def test_red_auto_baseline_blocks_assertion_removal(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "calc.py").write_text(
+                "def add(a, b):\n    return a - b  # BUG\n", encoding="utf-8")
+            (root / "test_calc.py").write_text(
+                "import unittest\nfrom calc import add\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n",
+                encoding="utf-8")
+            red = tw.phase_red(root / "test_calc.py", root=root)
+            self.assertTrue(red["met"])
+            self.assertIn("test_calc.py", red["baseline_snapshot"])
+            # Cheat: remove assertion instead of fixing the bug.
+            (root / "test_calc.py").write_text(
+                "import unittest\nfrom calc import add\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_add(self):\n        add(2, 3)\n", encoding="utf-8")
+            green = tw.phase_green(root / "test_calc.py", root=root,
+                                   baseline_snapshot=red["baseline_snapshot"])
+            self.assertTrue(green["analysis"]["success"])
+            self.assertFalse(green["met"])
+            self.assertFalse(green["integrity"]["integrity_ok"])
+
+    def test_cli_green_requires_baseline_and_red_writes_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_project(Path(td), BUGGY_PRICING)
+            import contextlib, io
+            # CLI green without --baseline is a usage error, never silent success.
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as cm:
+                    tw.main(["green", str(root / "tests"), "--root", str(root)])
+            self.assertEqual(cm.exception.code, 2)
+            snap = root / "snap.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(tw.main(["red", str(root / "tests"), "--root", str(root),
+                                          "--baseline-out", str(snap)]), 0)
+            self.assertTrue(snap.is_file())
+            (root / "pricing.py").write_text(FIXED_PRICING, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(tw.main(["green", str(root / "tests"), "--root", str(root),
+                                          "--baseline", str(snap)]), 0)
+
+    def test_subprocess_isolation_and_counts(self):
+        import os
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "test_mixed.py").write_text(
+                "import os, unittest\n"
+                "os.environ['TDD_CHILD_MARKER'] = '1'\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_pass(self): self.assertEqual(1, 1)\n"
+                "    def test_fail(self): self.assertEqual(1, 2)\n"
+                "    @unittest.skip('nanti')\n"
+                "    def test_skip(self): self.assertEqual(1, 1)\n", encoding="utf-8")
+            a = ra.run_unittest(root / "test_mixed.py", root=root, timeout=30)
+            self.assertEqual((a["passed"], a["failures"], a["skipped"]), (1, 1, 1))
+            self.assertFalse(a["success"])
+            self.assertFalse(a["timed_out"])
+            # Child's environment pollution must not reach this process.
+            self.assertNotIn("TDD_CHILD_MARKER", os.environ)
+
+    def test_hanging_test_times_out_instead_of_hanging(self):
+        import time
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "test_hang.py").write_text(
+                "import time, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_hang(self): time.sleep(30)\n", encoding="utf-8")
+            start = time.monotonic()
+            a = ra.run_unittest(root / "test_hang.py", root=root, timeout=0.5)
+            elapsed = time.monotonic() - start
+            self.assertLess(elapsed, 10)
+            self.assertTrue(a["timed_out"])
+            self.assertFalse(a["success"])
+            self.assertEqual(ra.analyze_result(a)["verdict"], "fail")
+            self.assertIn("timed out", ra.analyze_result(a)["note"])
 
 if __name__ == "__main__":
     unittest.main()

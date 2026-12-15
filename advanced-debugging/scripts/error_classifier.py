@@ -157,7 +157,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    result = classify_traceback_file(args.traceback_file)
+    try:
+        result = classify_traceback_file(args.traceback_file)
+    except OSError as exc:
+        print(f"error: cannot read traceback file '{args.traceback_file}': {exc.strerror or exc}",
+              file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(result, indent=2))
     else:

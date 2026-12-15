@@ -317,5 +317,30 @@ class TestUnittestOutputAndRedactionRegressions(unittest.TestCase):
             self.assertNotIn(fake, stored)
 
 
+
+class TestMissingInputFile(unittest.TestCase):
+    """Regression: missing traceback file must not dump a raw traceback."""
+
+    def test_missing_file_clean_error_nonzero(self):
+        import contextlib
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as td:
+            missing = str(Path(td) / "tidak-ada.txt")
+            with contextlib.redirect_stderr(err):
+                code = ec.main([missing])
+        self.assertEqual(code, 2)
+        out = err.getvalue()
+        self.assertIn("error: cannot read traceback file", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_directory_input_clean_error_nonzero(self):
+        import contextlib
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as td:
+            with contextlib.redirect_stderr(err):
+                code = ec.main([td, "--json"])
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", err.getvalue())
+
 if __name__ == "__main__":
     unittest.main()

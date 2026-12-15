@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Test result analysis for TDD.
 
-Runs unittest suites in-process (no subprocess) and produces a structured
-analysis. **Zero executed tests is never classified as success, and neither
-is a run where every test was skipped: success requires passed > 0.**
+Runs unittest suites in an isolated subprocess with a timeout and produces a
+structured analysis. **Zero executed tests is never classified as success,
+and neither is a run where every test was skipped: success requires
+passed > 0.**
+
+WARNING: subprocess isolation limits hangs and parent-process pollution; it
+is not a security sandbox. Only run tests from trusted code.
 
 CLI:
-    python3 result_analyzer.py run <test-dir-or-file> [--root PATH] [--json]
-    python3 result_analyzer.py analyze <result-json> [--json]
+    python3 result_analyzer.py run <test-dir-or-file> [--root PATH]
+        [--timeout SECONDS] [--json]
 """
 
 from __future__ import annotations
@@ -16,9 +20,15 @@ import argparse
 import io
 import json
 import os
+import secrets
+import signal
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+
+DEFAULT_TIMEOUT_SECONDS = 120.0
+_RESULT_SENTINEL = "__TDD_RESULT_JSON__="
 
 
 def _purge_project_modules(root) -> None:
@@ -46,10 +56,11 @@ def _load_module_unique(path: Path):
     return module
 
 
-def run_unittest(target, root=None) -> dict:
-    """Load and run tests from a file or directory in-process.
+def _run_unittest_in_process(target, root=None) -> dict:
+    """Child-process worker: load and run tests in this process.
 
-    Returns a JSON-serializable analysis. Never treats tests_run == 0 as success.
+    Only invoked through run_unittest's subprocess boundary. Returns a
+    JSON-serializable analysis; never treats tests_run == 0 as success.
     """
     target = Path(target)
     if root:
@@ -108,6 +119,94 @@ def run_unittest(target, root=None) -> dict:
     }
 
 
+def _empty_result(target, error, raw_output="", timed_out=False) -> dict:
+    return {
+        "target": str(target),
+        "tests_run": 0,
+        "passed": 0,
+        "failures": 0,
+        "errors": 1,
+        "skipped": 0,
+        "success": False,
+        "zero_tests": False,
+        "timed_out": timed_out,
+        "error": error,
+        "failure_details": [],
+        "error_details": [{"test": "<runner>", "message": error}],
+        "skipped_tests": [],
+        "raw_output": raw_output,
+    }
+
+
+def run_unittest(target, root=None, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict:
+    """Run tests in an isolated subprocess with a hard timeout.
+
+    The child emits one sentinel-prefixed JSON result line; project output is
+    preserved in raw_output. A timeout kills the child's whole process group
+    and is reported as failure, never success. This is hang/pollution
+    isolation, not a security sandbox: only run trusted test code.
+    """
+    if timeout is None or timeout <= 0:
+        raise ValueError("timeout must be positive")
+    target_path = Path(target)
+    if not target_path.exists():
+        return {"error": f"target not found: {target}", "tests_run": 0,
+                "passed": 0, "failures": 0, "errors": 1, "skipped": 0,
+                "success": False, "zero_tests": True, "timed_out": False,
+                "failure_details": [], "error_details": [],
+                "skipped_tests": [], "raw_output": ""}
+    token = secrets.token_hex(16)
+    env = dict(os.environ)
+    env["TDD_RESULT_TOKEN"] = token
+    cmd = [sys.executable, "-B", os.path.abspath(__file__), "_child", str(target_path)]
+    if root:
+        cmd += ["--root", str(root)]
+    cwd = str(Path(root).resolve()) if root and Path(root).is_dir() else str(
+        (target_path if target_path.is_dir() else target_path.parent).resolve())
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            cwd=cwd, env=env, start_new_session=True)
+    except OSError as exc:
+        return _empty_result(target, f"could not start test subprocess: {exc}")
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            proc.kill()
+        stdout, stderr = proc.communicate()
+        raw = (stdout or "") + (stderr or "")
+        return _empty_result(
+            target, f"test run timed out after {timeout:g} seconds",
+            raw_output=raw, timed_out=True)
+    marker = _RESULT_SENTINEL + token + ":"
+    result = None
+    kept_lines = []
+    for line in (stdout or "").splitlines():
+        if line.startswith(marker):
+            try:
+                result = json.loads(line[len(marker):])
+            except json.JSONDecodeError:
+                result = None
+        else:
+            kept_lines.append(line)
+    raw = "\n".join(kept_lines)
+    if stderr:
+        raw = (raw + "\n" + stderr).strip("\n")
+    if not isinstance(result, dict):
+        return _empty_result(
+            target,
+            f"test subprocess exited {proc.returncode} without a result",
+            raw_output=raw)
+    # Child raw_output is the unittest stream; append any project prints.
+    child_raw = result.get("raw_output", "")
+    result["raw_output"] = (child_raw + ("\n" + raw if raw else "")).strip("\n")
+    result.setdefault("timed_out", False)
+    return result
+
+
 def analyze_result(analysis: dict) -> dict:
     """Turn a raw run into a verdict. Zero tests => failure, not success."""
     verdict = {
@@ -115,7 +214,10 @@ def analyze_result(analysis: dict) -> dict:
         "tests_run": analysis.get("tests_run", 0),
         "note": None,
     }
-    if analysis.get("zero_tests"):
+    if analysis.get("timed_out"):
+        verdict["verdict"] = "fail"
+        verdict["note"] = analysis.get("error") or "test run timed out"
+    elif analysis.get("zero_tests"):
         verdict["verdict"] = "fail"
         verdict["note"] = "zero tests executed is never success"
     elif analysis.get("passed", 0) == 0 and analysis.get("skipped", 0) > 0:
@@ -147,13 +249,29 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("run", help="Run tests and analyze.")
     pr.add_argument("target", help="Test file or directory")
     pr.add_argument("--root", default=None, help="Project root to add to sys.path")
+    pr.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS,
+                    help="Hard timeout in seconds for the test subprocess")
     pr.add_argument("--json", action="store_true")
     pr.set_defaults(func=_cmd_run)
+    pc = sub.add_parser("_child", help=argparse.SUPPRESS)
+    pc.add_argument("target")
+    pc.add_argument("--root", default=None)
+    pc.set_defaults(func=_cmd_child)
     return p
 
 
+def _cmd_child(args) -> int:
+    result = _run_unittest_in_process(args.target, root=args.root)
+    token = os.environ.get("TDD_RESULT_TOKEN", "")
+    print(_RESULT_SENTINEL + token + ":" + json.dumps(result), flush=True)
+    return 0
+
+
 def _cmd_run(args) -> int:
-    a = run_unittest(args.target, root=args.root)
+    if args.timeout <= 0:
+        print("error: --timeout must be positive", file=sys.stderr)
+        return 2
+    a = run_unittest(args.target, root=args.root, timeout=args.timeout)
     if args.json:
         out = dict(a)
         out["raw_output"] = a.get("raw_output", "")[:2000]

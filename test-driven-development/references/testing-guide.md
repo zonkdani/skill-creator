@@ -8,11 +8,15 @@ Panduan siklus TDD dan integritas tes.
 - Tulis tes yang meaningful dan gagal **untuk alasan yang dimaksud** (bukan
   karena impor rusak atau nama salah).
 - Konfirmasi `tests_run > 0` dan ada failure/error. **0 tes bukan RED yang valid.**
+- RED otomatis mengambil snapshot baseline berkas tes. Untuk fase GREEN/
+  REFACTOR yang dijalankan terpisah, simpan dengan `--baseline-out snap.json`.
 
 ## GREEN
 
 - Implementasi terkecil yang benar.
-- Jalankan tes yang sama: semua lulus, `tests_run > 0`.
+- Jalankan tes yang sama: semua lulus, `passed > 0`.
+- `--baseline snap.json` **wajib**: tanpa baseline GREEN gagal (fail closed)
+  walaupun semua tes lulus. Integritas bukan lagi opt-in.
 - Verifikasi fungsionalitas lama tetap berjalan (regresi).
 
 ## REFACTOR
@@ -30,8 +34,18 @@ Panduan siklus TDD dan integritas tes.
   diharapkan. Menambah tes/assertion tetap lolos. Snapshot lama yang hanya
   berisi hash: berkas yang berubah tidak bisa diverifikasi dan menggagalkan
   integritas (fail closed); ambil snapshot baru.
-- `tdd_workflow.py green/refactor/cycle --baseline snap.json` menegakkan
-  integritas yang sama di dalam fase GREEN/REFACTOR.
+- `tdd_workflow.py green/refactor --baseline snap.json` menegakkan integritas
+  yang sama di dalam fase GREEN/REFACTOR; `cycle` memakai baseline otomatis
+  dari RED-nya (atau `--baseline` eksplisit bila diberikan).
+
+## Eksekusi tes: subprocess + timeout, hanya kode tepercaya
+
+- Suite dijalankan di subprocess terisolasi dengan timeout keras (bawaan
+  120 detik, `--timeout` untuk mengubah). Timeout membunuh seluruh process
+  group anak dan hasilnya **gagal**, bukan menggantung selamanya.
+- Isolasi ini membatasi hang dan pencemaran proses induk, **bukan sandbox
+  keamanan**: menjalankan tes tetap mengeksekusi kode proyek. **Hanya
+  jalankan tes dari kode tepercaya** yang sudah direview.
 
 ## Deteksi
 
