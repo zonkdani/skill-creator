@@ -98,7 +98,11 @@ class Offline(unittest.TestCase):
         origin = home / "origin.git"
         self.git("init", "--bare", str(origin))
         url = "https://github.com/offline/example.git"
-        self.git("config", f"url.{origin}.insteadOf", url)
+        # Local url.insteadOf may be stripped by hardened Git wrappers;
+        # a temporary global config carries the same offline rewrite.
+        config = home / "globalconfig"
+        config.write_text(f'[url "{origin}"]\n\tinsteadOf = {url}\n')
+        os.environ["GIT_CONFIG_GLOBAL"] = str(config)
         self.git("remote", "add", "origin", url)
         self.git("push", "origin", "main")
         self.log = home / "calls"
@@ -181,6 +185,47 @@ print(os.getenv("RESPONSE", "KEY=hidden"))
         self.assertIn("Partially", self.cli(*self.save, "--approve-commit", ok=False))
         self.assertEqual(self.git("show", ":sample").stdout, b"staged")
 
+    def test_partial_staging_multi_file(self):
+        # Regression: NUL-separated diff lists must be split on real NUL,
+        # or a partially staged file hides behind a second staged file.
+        Path("extra").write_text("extra")
+        self.git("add", "extra")
+        self.git("commit", "-m", "add extra")
+        Path("sample").write_text("staged")
+        self.git("add", "sample")
+        Path("sample").write_text("later")
+        Path("extra").write_text("extra-staged")
+        self.git("add", "extra")
+        before = self.git("rev-parse", "HEAD").stdout
+        self.assertIn("Partially", self.cli(
+            "commit", "--approve-commit", "--message", "fix: multi",
+            "sample", "extra", ok=False))
+        self.assertEqual(self.git("rev-parse", "HEAD").stdout, before)
+        self.assertEqual(self.git("show", ":sample").stdout, b"staged")
+
+    def test_env_cannot_redirect_repo(self):
+        # Regression: GIT_DIR/GIT_WORK_TREE must not move an approved
+        # commit into a different repository.
+        other = Path("other-repo")
+        other.mkdir()
+        self.git("-C", "other-repo", "init", "-b", "main")
+        self.git("-C", "other-repo", "config", "user.name", "Offline")
+        self.git("-C", "other-repo", "config", "user.email", "test@example.invalid")
+        (other / "sample").write_text("other")
+        self.git("-C", "other-repo", "add", "sample")
+        self.git("-C", "other-repo", "commit", "-m", "other init")
+        (other / "sample").write_text("other change")
+        os.environ["GIT_DIR"] = str((other / ".git").resolve())
+        os.environ["GIT_WORK_TREE"] = str(other.resolve())
+        Path("sample").write_text("change")
+        self.cli(*self.save, "--approve-commit")
+        del os.environ["GIT_DIR"], os.environ["GIT_WORK_TREE"]
+        self.assertEqual(self.git("log", "-1", "--format=%s").stdout,
+                         b"docs(api): update sample\n")
+        self.assertEqual(
+            self.git("-C", "other-repo", "log", "-1", "--format=%s").stdout,
+            b"other init\n")
+
     def test_tag(self):
         self.git("tag", "v1.0")
         sha = self.commit("feat: Bearer hidden")
@@ -189,9 +234,13 @@ print(os.getenv("RESPONSE", "KEY=hidden"))
     def test_secrets(self):
         before = self.git("rev-parse", "HEAD").stdout
         for category, value in (("assignment", "KEY=hidden"), ("assignment", "password=hidden"),
+                                ("assignment", "MISTRAL_API_KEY=hidden"),
+                                ("assignment", "password: hidden"),
+                                ("assignment", "client_secret: hidden"),
+                                ("assignment", "api_key: hidden"),
                                 ("json", '{"api_key":"hidden"}'), ("token", "sk-hidden"),
                                 ("bearer", "Bearer hidden"),
-                                ("private-key", "-----BEGIN RSA PRIVATE KEY-----\nhidden")):
+                                ("private-key", "-----BEGIN RSA " + "PRIVATE KEY-----\nhidden")):
             Path("sample").write_text(value)
             self.assertIn(category, self.cli(*self.save, "--approve-commit", ok=False))
             self.assertEqual(before, self.git("rev-parse", "HEAD").stdout)

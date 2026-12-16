@@ -25,11 +25,14 @@ fitur, review kode, TDD, pemetaan codebase, debugging atau pemasangan skill.
 - Output dibatasi ke pesan tetap, kategori, status tervalidasi, hitungan dan
   hash pendek. Jangan salin keluaran mentah, termasuk dari hook atau galat.
   Jangan masukkan kredensial ke argumen yang bisa tersimpan di riwayat shell.
-- Pemindaian heuristik mencakup assignment seperti KEY=nilai, password dan
-  nama berakhiran token/secret/key, field JSON sensitif, token sk- dan
-  beberapa awalan penyedia lain, Bearer serta header PEM private key.
+- Pemindaian heuristik mencakup assignment seperti KEY=nilai atau nama: nilai,
+  password dan nama berakhiran token/secret/key, field JSON sensitif, token
+  sk- dan beberapa awalan penyedia lain, Bearer serta header PEM private key.
   Deteksi bisa keliru atau luput. Periksa sendiri diff dan seluruh riwayat
   yang hendak diterbitkan. Push tidak memindai ulang commit lama.
+- Skrip mengabaikan variabel environment yang dapat mengalihkan repo, indeks,
+  konfigurasi atau perintah pembantu Git (misalnya GIT_DIR dan GIT_WORK_TREE),
+  dan selalu memakai host github.com untuk gh.
 
 ## Alur dan contoh
 

@@ -110,7 +110,7 @@ def summary(data):
 
 
 PATTERNS = {
-    "assignment": r"""\b(?:[A-Z_][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)|KEY|TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY)\s*=\s*\S""",
+    "assignment": r"""\b(?:[A-Z_][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)|KEY|TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY)\s*[:=]\s*\S""",
     "json": r"""["'][^"'\r\n]*(?:key|token|secret|password|passwd|credentials?)["']\s*:\s*\S""",
     "token": r"\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA)[\w.-]+",
     "bearer": r"\bBearer\s+\S+",
@@ -170,8 +170,8 @@ def commit(a):
         scan(name)
         scan(path.read_bytes().decode("utf-8"))
     require(not git("ls-files", "-u"), "Unmerged paths")
-    staged = set(git("diff", "--cached", "--no-renames", "--name-only", "-z", "--", *a.files).split(b"\\0"))
-    unstaged = set(git("diff", "--no-renames", "--name-only", "-z", "--", *a.files).split(b"\\0"))
+    staged = set(git("diff", "--cached", "--no-renames", "--name-only", "-z", "--", *a.files).split(b"\0"))
+    unstaged = set(git("diff", "--no-renames", "--name-only", "-z", "--", *a.files).split(b"\0"))
     require(not (staged & unstaged - {b""}), "Partially staged file")
     git("add", "--", *a.files)
     for name in a.files:
@@ -263,5 +263,18 @@ def main(args):
 
 
 if __name__ == "__main__":
-    os.environ.update(GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")
+    # Environment must not redirect the approved action to another repo,
+    # index, config or helper command.
+    for key in list(os.environ):
+        if key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                   "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                   "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CONFIG",
+                   "GIT_CONFIG_COUNT", "GIT_EXEC_PATH", "GIT_SSH",
+                   "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_EDITOR",
+                   "GIT_SEQUENCE_EDITOR", "GIT_EXTERNAL_DIFF",
+                   "GIT_PROXY_COMMAND", "GH_REPO") or \
+                key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            del os.environ[key]
+    os.environ.update(GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1",
+                      GH_HOST="github.com")
     sys.exit(main(sys.argv[1:]))
