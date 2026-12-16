@@ -1,4 +1,5 @@
 import contextlib
+import shutil
 import io
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import workflow
-from run import passed
+from run import integrity_ok, passed
 
 
 class Offline(unittest.TestCase):
@@ -91,3 +92,20 @@ class Offline(unittest.TestCase):
         self.assertFalse(passed(result))
         unittest.FunctionTestCase(lambda: None).run(result)
         self.assertTrue(passed(result))
+    def test_runner_integrity(self):
+        self.assertTrue(integrity_ok())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copytree(Path(__file__).resolve().parent, root / "tests")
+            shutil.copytree(Path(__file__).resolve().parents[1] / "scripts",
+                            root / "scripts")
+            self.assertTrue(integrity_ok(root / "tests"))
+            target = root / "tests" / "test_workflow.py"
+            weakened = target.read_text().replace(
+                'self.assertEqual(workflow.report(["status"]), "clean, unmerged paths: 0")',
+                "pass", 1)
+            self.assertNotEqual(weakened, target.read_text())
+            target.write_text(weakened)
+            self.assertFalse(integrity_ok(root / "tests"))
+            target.unlink()
+            self.assertFalse(integrity_ok(root / "tests"))

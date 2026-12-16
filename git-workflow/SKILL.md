@@ -86,4 +86,7 @@ Sesuaikan lokasi skrip, nama branch, base dan nomor PR dengan tugas.
 ## Tes offline
 
 Jalankan `python3 -B git-workflow/tests/run.py`. Tes memakai repo sementara
-dan simulasi gh. Runner gagal jika tidak ada tes atau semua tes dilewati.
+dan simulasi gh. Runner gagal jika tidak ada tes, semua tes dilewati, atau file tes/skrip
+berubah dari hash SHA-256 terpin di run.py (assertion yang dihapus ikut
+tertangkap). Bila mengubah tes atau skrip secara sah, perbarui hash terpin
+itu dalam commit yang sama.
