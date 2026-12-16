@@ -11,9 +11,9 @@ import unittest
 
 PINNED = {
     "test_workflow.py":
-        "418f5410c2ad208e898fafc33785ff192191b78c1b0d5cfe96bf91d3d4e1cc81",
+        "57ecc4478f9f9bcb4979f3b3423c67883c51a549458a7025f395d89427f1fcb1",
     "../scripts/workflow.py":
-        "b9cdcf15322390c5b6abce9929b23ae623a201ece5de3bbf0fae71cee0149762",
+        "9d0904ba6b0b70f50ca1ce7be165f075edff5a47e09c32b5124a0fd8bfd257c3",
 }
 
 
