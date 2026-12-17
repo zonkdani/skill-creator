@@ -10,13 +10,14 @@ instructions for the host agent (status 'deferred'), never faked as executed.
 
 import hashlib
 import json
+import re
 import os
 import subprocess
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from permissions import ApprovalRequired, PermissionDenied
+from permissions import ApprovalRequired, PermissionDenied, command_gate_targets, extract_subcommand
 from plan import topo_levels, validate_workflow
 from registry import get_capability
 from selector import fallback_for
@@ -40,6 +41,8 @@ def _hash_args(args):
 
 class RunContext:
     def __init__(self, state_dir, run_id):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", str(run_id)) or ".." in str(run_id):
+            raise ExecutionError(f"invalid run_id {run_id!r}")
         self.state_dir = state_dir
         self.run_id = run_id
         self.logs_dir = os.path.join(state_dir, "logs")
@@ -55,7 +58,7 @@ class RunContext:
             fh.write(json.dumps(record, sort_keys=True) + "\n")
 
     def save_checkpoint(self, completed):
-        tmp = self.ckpt_path + ".tmp"
+        tmp = f"{self.ckpt_path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump({"run_id": self.run_id, "saved_at": _now(), "completed": completed}, fh, indent=2)
         os.replace(tmp, self.ckpt_path)
@@ -81,7 +84,9 @@ def _run_command(command, args, timeout):
             check=False,
         )
         latency = time.monotonic() - started
-        return proc.returncode, (proc.stdout or b"").decode("utf-8", "replace"), latency, None
+        out = (proc.stdout or b"").decode("utf-8", "replace")
+        err = (proc.stderr or b"").decode("utf-8", "replace")
+        return proc.returncode, out + (("\n" + err) if err else ""), latency, None
     except subprocess.TimeoutExpired:
         return 124, "", time.monotonic() - started, f"timeout after {timeout}s"
     except OSError as exc:
@@ -121,20 +126,24 @@ def _execute_step(step, reg, policy, metrics, ctx, approved, token_budget):
                 attempts.append({"tool": current, "status": "skipped", "reason": "loop prevention: already attempted"})
                 break
             visited.add(key)
-        # The action is the subcommand (first arg) when present, matching
-        # Policy.check's intended semantics: e.g. "cli:git push" gates the
-        # push subcommand, not every git invocation. Without args it is
-        # "execute". Previously the executor always passed "execute", so
-        # subcommand patterns in the policy could never match.
-        action = str(args[0]) if args else "execute"
+        # Gate on the real subcommand, not the first token: global flags
+        # (git -C /repo push), wrappers (env FOO=1 git push, privilege wrappers,
+        # sh -c 'git push') and absolute paths must not bypass a
+        # denied/approval subcommand entry. command_gate_targets returns
+        # every (executable, subcommand) pair to check, fail-closed.
         try:
             if policy and current:
-                policy.check(current, action=action, approved=approved)
+                # Only executable kinds alias to a command gate; skill:/mcp:/
+                # script: ids keep their own identity.
+                if current.split(":", 1)[0].lower() in ("cli", "command") or ":" not in current:
+                    exe_name = current.split(":", 1)[-1]
+                    for gate_exe, gate_action in command_gate_targets([exe_name] + [str(a) for a in args]):
+                        policy.check("cli:" + gate_exe, action=gate_action, approved=approved)
+                # Also check the tool id as presented (skill:/mcp:/script:).
+                policy.check(current, action=extract_subcommand(args), approved=approved)
             elif policy and command:
-                # Ad-hoc command steps are policy-checked too, against
-                # "command:<executable>", so a workflow cannot silently
-                # bypass a denial or approval gate via a raw command.
-                policy.check("command:" + str(command[0]), action=action, approved=approved)
+                for gate_exe, gate_action in command_gate_targets(list(command) + [str(a) for a in args]):
+                    policy.check("command:" + gate_exe, action=gate_action, approved=approved)
         except PermissionDenied as exc:
             return _result(step, "denied", str(exc), attempts, 0.0, tool_id=current)
         except ApprovalRequired as exc:
@@ -194,13 +203,30 @@ def _execute_step(step, reg, policy, metrics, ctx, approved, token_budget):
     return _result(step, "failed", "all attempts failed", attempts, 0.0, tool_id=tool_id)
 
 
+_SECRET_RES = [
+    re.compile(r"(?i)\b(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})"),
+    re.compile(r"(?i)(api[_-]?key|client_secret|access_token|password|passwd|secret)\s*[:=]\s*\S+"),
+    re.compile(r"(?i)authorization\s*:\s*bearer\s+\S+"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+]
+
+
+def _redact(text):
+    if not text:
+        return text
+    out = str(text)
+    for rx in _SECRET_RES:
+        out = rx.sub("[REDACTED]", out)
+    return out
+
+
 def _result(step, status, error, attempts, latency, output=None, tool_id=None):
     return {
         "id": step.get("id"),
         "tool": tool_id or step.get("tool"),
         "status": status,
-        "output": output,
-        "error": error,
+        "output": _redact(output),
+        "error": _redact(error),
         "attempts": attempts,
         "duration": round(latency, 3),
     }
@@ -219,8 +245,18 @@ def run_workflow(wf, reg, metrics, policy, state_dir, run_id=None, resume=False,
     completed = ctx.load_checkpoint() if resume else {}
     ctx.log("run_started", workflow=wf.get("name", "unnamed"), levels=len(levels), resumed=resume)
 
-    results = {}
-    results.update(completed)
+    # Resume only trusts terminal-success checkpoint entries. Failed,
+    # denied, approval-required and skipped steps are re-run (their
+    # dependents then re-evaluate against the fresh result and still skip
+    # if the dependency fails again); success/deferred/dry-run stay done.
+    # Previously every checkpointed result was kept, so a failed step was
+    # never retried on resume.
+    terminal = ("success", "deferred", "dry-run")
+    results = {
+        sid: res
+        for sid, res in completed.items()
+        if sid in steps and isinstance(res, dict) and res.get("status") in terminal
+    }
     tokens_used = 0
     executed_steps = 0
     parallel = max_parallel or (policy.max_parallel if policy else 4)
