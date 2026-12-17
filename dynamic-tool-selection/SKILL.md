@@ -1,25 +1,10 @@
 ---
 name: dynamic-tool-selection
-description: >-
-  Intelligently coordinate all installed skills, scripts, CLI tools, and MCP
-  integrations for Muse AI. Use when a task could be handled by more than one
-  tool or skill, when you need automatic tool discovery and ranking, when
-  chaining multiple skills into a workflow, when a tool fails and a fallback
-  is needed, or when you want reliable, permission-aware, checkpointed
-  execution with persistent metrics. Discovers capabilities, classifies tasks,
-  ranks tools by capability, reliability, latency, and cost, plans sequential
-  and parallel workflows, detects circular dependencies and infinite loops,
-  validates results (including false successes), and never bypasses security
-  policies or approval gates through alternative tools.
+description: Intelligently coordinate all installed skills, scripts, CLI tools, and MCP integrations for Muse AI. Use when a task could be handled by more than one tool or skill, when you need automatic tool discovery and ranking, when chaining multiple skills into a workflow, when a tool fails and a fallback is needed, or when you want reliable, permission-aware, checkpointed execution with persistent metrics. Discovers capabilities, classifies tasks, ranks tools by capability, reliability, latency, and cost, plans sequential and parallel workflows, detects circular dependencies and infinite loops, validates results (including false successes), and never bypasses security policies or approval gates through alternative tools.
 license: Apache-2.0
-compatibility: >-
-  Bundled engine requires Python 3.8+ (standard library only). The host agent
-  must support reading files and executing local scripts. No network access
-  is required by the engine itself; it only inspects capabilities that already
-  exist on the host.
+compatibility: Bundled engine requires Python 3.8+ (standard library only). The host agent must support reading files and executing local scripts. No network access is required by the engine itself; it only inspects capabilities that already exist on the host.
 metadata:
-  author: vibe-code
-  version: "1.0.0"
+  author: vibe-code version: "1.0.0"
 ---
 
 # Dynamic Tool Selection

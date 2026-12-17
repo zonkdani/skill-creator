@@ -117,8 +117,12 @@ def plan_workflow(task_text, registry, metrics=None, policy=None, max_steps=MAX_
         if not caps:
             continue
         sel = select_tool(task_text, {"capabilities": caps}, metrics, policy=policy)
-        chosen = sel["chosen"]
-        if not chosen or chosen["tool_id"] in used:
+        # Pick the best-ranked tool not already used by an earlier step.
+        # Previously only sel["chosen"] was considered, so when one tool
+        # ranked first for two categories the second category was dropped
+        # silently even though an unused fallback existed.
+        chosen = next((r for r in sel["ranked"] if r["tool_id"] not in used), None)
+        if not chosen:
             continue
         used.add(chosen["tool_id"])
         sid = f"step-{len(steps) + 1}-{chosen['tool_id'].replace(':', '-')}"
