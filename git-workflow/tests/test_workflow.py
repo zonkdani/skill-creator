@@ -297,3 +297,23 @@ print(os.getenv("RESPONSE", "KEY=hidden"))
         os.environ["PATH"] = str(self.fake.parent)
         self.fake.rename(self.fake.with_suffix(".disabled"))
         self.assertIn("unavailable", self.cli("push", "--approve-push", ok=False))
+
+
+class SecretScanRegression(unittest.TestCase):
+    """Audit 2026-12-19: SESSION/COOKIE/AUTH/secret_value/JWT must be caught."""
+
+    def test_new_secret_names_detected(self):
+        for text in ("SESSION_ID=abc123", "COOKIE: abc123", "AUTH=abc123",
+                     "secret_value=abc123", "auth_token: abc123",
+                     '"session_id": "abc123"', "'cookie': 'abc123'"):
+            with self.assertRaises(Exception, msg=text):
+                workflow.scan(text)
+
+    def test_jwt_detected(self):
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart123"
+        with self.assertRaises(Exception):
+            workflow.scan("value " + jwt)
+
+    def test_innocent_names_not_flagged(self):
+        for text in ("MONKEY=banana", "AUTHOR=someone", "keyboard=us"):
+            workflow.scan(text)  # must not raise

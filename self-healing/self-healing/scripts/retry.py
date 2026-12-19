@@ -7,9 +7,12 @@ and aborts early when the identical failure signature repeats.
 
 import argparse
 import json
+import os
 import random
 import shlex
+import signal
 import subprocess
+import threading
 import sys
 import time
 
@@ -40,11 +43,16 @@ class LoopPrevented(Exception):
 
 class RetryPolicy:
     def __init__(self, max_attempts=5, base_delay=1.0, multiplier=2.0, max_delay=60.0,
-                 jitter=0.25, max_total_seconds=300.0, max_same_failure_streak=3):
+                 jitter=0.25, max_total_seconds=300.0, max_same_failure_streak=3,
+                 max_output_bytes=1_000_000):
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
         if base_delay < 0 or max_delay < base_delay:
             raise ValueError("delays must satisfy 0 <= base_delay <= max_delay")
+        if max_total_seconds <= 0:
+            raise ValueError("max_total_seconds must be > 0")
+        if max_output_bytes < 1:
+            raise ValueError("max_output_bytes must be >= 1")
         self.max_attempts = int(max_attempts)
         self.base_delay = float(base_delay)
         self.multiplier = float(multiplier)
@@ -52,6 +60,7 @@ class RetryPolicy:
         self.jitter = float(jitter)
         self.max_total_seconds = float(max_total_seconds)
         self.max_same_failure_streak = int(max_same_failure_streak)
+        self.max_output_bytes = int(max_output_bytes)
 
     def compute_backoff(self, attempt, rng=None):
         """Exponential backoff for a 0-based attempt index, capped, with jitter."""
@@ -91,10 +100,60 @@ def run_with_retry(fn, policy=None, sleep=time.sleep, clock=time.monotonic, rng=
                 break
             if clock() - start >= policy.max_total_seconds:
                 break
-            sleep(policy.compute_backoff(attempt, rng))
+            remaining = policy.max_total_seconds - (clock() - start)
+            if remaining <= 0:
+                break
+            sleep(min(policy.compute_backoff(attempt, rng), remaining))
     raise MaxAttemptsExceeded(
         f"gave up after {policy.max_attempts} attempts; last error [{last_error.category}]: {last_error.message}"
     ) from last_error
+
+
+def _drain_capped(stream, cap, sink):
+    kept = 0
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            break
+        if kept < cap:
+            sink.append(chunk[:cap - kept])
+            kept += min(len(chunk), cap - kept)
+    stream.close()
+
+
+def _run_bounded(command, timeout, max_output_bytes):
+    """Run command with a hard timeout and capped captured output.
+
+    Returns (returncode, stdout, stderr, timed_out). On timeout the whole
+    process group is killed so grandchildren cannot outlive the budget.
+    Output beyond max_output_bytes per stream is drained and discarded.
+    """
+    proc = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True)
+    out_parts, err_parts = [], []
+    threads = [threading.Thread(target=_drain_capped, args=(proc.stdout, max_output_bytes, out_parts), daemon=True),
+               threading.Thread(target=_drain_capped, args=(proc.stderr, max_output_bytes, err_parts), daemon=True)]
+    for t in threads:
+        t.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+        proc.wait()
+    for t in threads:
+        t.join(timeout=5)
+    out = b"".join(out_parts).decode("utf-8", "replace")
+    err = b"".join(err_parts).decode("utf-8", "replace")
+    if len(out.encode()) >= max_output_bytes:
+        out += "\n[retry] stdout truncated"
+    if len(err.encode()) >= max_output_bytes:
+        err += "\n[retry] stderr truncated"
+    return (124 if timed_out else proc.returncode), out, err, timed_out
 
 
 def run_command_with_retry(command, policy=None, sleep=time.sleep, clock=time.monotonic, rng=None):
@@ -110,11 +169,15 @@ def run_command_with_retry(command, policy=None, sleep=time.sleep, clock=time.mo
     streak = 0
     attempts = 0
     while True:
+        remaining = policy.max_total_seconds - (clock() - start)
+        if remaining <= 0 and attempts:
+            return 124, "", "[retry] total time budget exhausted", attempts, "timeout"
         attempts += 1
-        proc = subprocess.run(command, shell=True, capture_output=True, text=True)
-        if proc.returncode == 0:
-            return 0, proc.stdout, proc.stderr, attempts, "success"
-        combined = (proc.stderr or "") + (proc.stdout or "")
+        returncode, stdout, stderr, timed_out = _run_bounded(
+            command, max(remaining, 0.001), policy.max_output_bytes)
+        if returncode == 0:
+            return 0, stdout, stderr, attempts, "success"
+        combined = stderr + stdout
         diag = diagnose(combined)
         sig = normalize_signature(combined)
         if sig == streak_signature:
@@ -122,11 +185,14 @@ def run_command_with_retry(command, policy=None, sleep=time.sleep, clock=time.mo
         else:
             streak_signature = sig
             streak = 1
-        if (attempts >= policy.max_attempts
+        if (timed_out or attempts >= policy.max_attempts
                 or clock() - start >= policy.max_total_seconds
                 or streak >= policy.max_same_failure_streak):
-            return proc.returncode, proc.stdout, proc.stderr, attempts, diag["category"]
-        sleep(policy.compute_backoff(attempts - 1, rng))
+            return returncode, stdout, stderr, attempts, ("timeout" if timed_out else diag["category"])
+        remaining = policy.max_total_seconds - (clock() - start)
+        if remaining <= 0:
+            return returncode, stdout, stderr, attempts, diag["category"]
+        sleep(min(policy.compute_backoff(attempts - 1, rng), remaining))
 
 
 def main(argv=None):

@@ -157,3 +157,33 @@ class TestRunCommandWithRetry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHardBudget(unittest.TestCase):
+    """Regression: max_total_seconds is a hard bound (audit 2026-12-19)."""
+
+    def test_hanging_child_is_killed_at_budget(self):
+        import time as _time
+        policy = retry.RetryPolicy(max_attempts=3, base_delay=0.01, max_delay=0.01,
+                                   max_total_seconds=0.5, max_same_failure_streak=100)
+        start = _time.monotonic()
+        code, out, err, attempts, category = retry.run_command_with_retry(
+            "sleep 30", policy)
+        elapsed = _time.monotonic() - start
+        self.assertLess(elapsed, 5)
+        self.assertEqual(code, 124)
+        self.assertEqual(category, "timeout")
+        self.assertEqual(attempts, 1)
+
+    def test_output_is_capped(self):
+        policy = retry.RetryPolicy(max_attempts=1, max_total_seconds=10,
+                                   max_output_bytes=1000)
+        code, out, err, attempts, category = retry.run_command_with_retry(
+            "python3 -c \"print('x' * 100000)\"", policy)
+        self.assertEqual(code, 0)
+        self.assertLess(len(out), 2000)
+        self.assertIn("truncated", out)
+
+    def test_nonpositive_budget_rejected(self):
+        with self.assertRaises(ValueError):
+            retry.RetryPolicy(max_total_seconds=0)

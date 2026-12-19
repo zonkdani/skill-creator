@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -102,6 +103,54 @@ class TestCheckpoint(unittest.TestCase):
         self.assertEqual(rb.returncode, 0)
         with open(self.f1) as fh:
             self.assertEqual(fh.read(), '{"a": 1}')
+
+
+class TestTraversalRejected(unittest.TestCase):
+    """Regression: checkpoint id / manifest traversal (audit 2026-12-19)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = os.path.join(self.tmp, "proj")
+        self.state = os.path.join(self.tmp, "state")
+        os.makedirs(self.root)
+        self.f1 = os.path.join(self.root, "a.txt")
+        with open(self.f1, "w") as fh:
+            fh.write("original")
+
+    def test_traversal_id_rejected(self):
+        for bad in ("../evil", "..", "a/b", "/etc/passwd", "", ".hidden"):
+            with self.assertRaises(ValueError):
+                ckpt.rollback(self.state, bad)
+            with self.assertRaises(ValueError):
+                ckpt.verify_checkpoint(self.state, bad)
+
+    def _tamper(self, mutate):
+        cp_id = ckpt.create_checkpoint(self.state, [self.f1])
+        mpath = os.path.join(self.state, "checkpoints", cp_id, "checkpoint.json")
+        with open(mpath) as fh:
+            manifest = json.load(fh)
+        mutate(manifest)
+        with open(mpath, "w") as fh:
+            json.dump(manifest, fh)
+        return cp_id
+
+    def test_manifest_rel_escape_rejected(self):
+        cp_id = self._tamper(lambda m: m["files"][0].update(rel="../../evil.txt"))
+        with self.assertRaises(ValueError):
+            ckpt.rollback(self.state, cp_id)
+
+    def test_manifest_target_outside_root_rejected(self):
+        outside = os.path.join(self.tmp, "outside.txt")
+        cp_id = self._tamper(lambda m: m["files"][0].update(path=outside))
+        with self.assertRaises(ValueError):
+            ckpt.rollback(self.state, cp_id)
+        self.assertFalse(os.path.exists(outside))
+
+    def test_manifest_id_mismatch_rejected(self):
+        cp_id = self._tamper(lambda m: m.update(id="other-id"))
+        with self.assertRaises(ValueError):
+            ckpt.rollback(self.state, cp_id)
 
 
 if __name__ == "__main__":

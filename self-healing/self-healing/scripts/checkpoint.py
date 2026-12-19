@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -30,11 +31,30 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def _validate_id(checkpoint_id):
+    if not isinstance(checkpoint_id, str) or not _ID_RE.fullmatch(checkpoint_id):
+        raise ValueError(f"invalid checkpoint id: {checkpoint_id!r}")
+    return checkpoint_id
+
+
+def _contained(base, *parts):
+    """Join parts under base, rejecting absolute/traversal escapes."""
+    base = os.path.abspath(base)
+    target = os.path.abspath(os.path.join(base, *parts))
+    if os.path.commonpath([base, target]) != base:
+        raise ValueError(f"path {target!r} escapes {base!r}")
+    return target
+
+
 def _safe_relpath(path, root):
-    rel = os.path.relpath(os.path.abspath(path), os.path.abspath(root))
-    if rel.startswith(".."):
+    root = os.path.abspath(root)
+    target = os.path.abspath(path)
+    if os.path.commonpath([root, target]) != root:
         raise ValueError(f"path {path!r} is outside the checkpoint root {root!r}")
-    return rel
+    return os.path.relpath(target, root)
 
 
 def create_checkpoint(state_dir, files, label=""):
@@ -95,11 +115,22 @@ def list_checkpoints(state_dir):
 
 
 def _load_manifest(state_dir, checkpoint_id):
+    _validate_id(checkpoint_id)
     mpath = os.path.join(os.path.abspath(state_dir), STATE_SUBDIR, checkpoint_id, MANIFEST_NAME)
     if not os.path.isfile(mpath):
         raise FileNotFoundError(f"no checkpoint with id {checkpoint_id!r}")
     with open(mpath, encoding="utf-8") as fh:
-        return json.load(fh)
+        manifest = json.load(fh)
+    if not isinstance(manifest, dict) or manifest.get("id") != checkpoint_id \
+            or not isinstance(manifest.get("files"), list) \
+            or not isinstance(manifest.get("root"), str) \
+            or not os.path.isabs(manifest["root"]):
+        raise ValueError("checkpoint manifest is malformed or mismatched")
+    for entry in manifest["files"]:
+        if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(k), str) for k in ("path", "rel", "sha256")):
+            raise ValueError("checkpoint manifest entry is malformed")
+    return manifest
 
 
 def verify_checkpoint(state_dir, checkpoint_id):
@@ -107,7 +138,7 @@ def verify_checkpoint(state_dir, checkpoint_id):
     manifest = _load_manifest(state_dir, checkpoint_id)
     results = []
     for entry in manifest["files"]:
-        src = os.path.join(os.path.abspath(state_dir), STATE_SUBDIR, checkpoint_id, "files", entry["rel"])
+        src = _contained(os.path.join(os.path.abspath(state_dir), STATE_SUBDIR, checkpoint_id, "files"), entry["rel"])
         ok = os.path.isfile(src) and sha256_file(src) == entry["sha256"]
         results.append({"rel": entry["rel"], "ok": ok})
     return {"id": checkpoint_id, "all_ok": all(r["ok"] for r in results), "files": results}
@@ -125,14 +156,16 @@ def rollback(state_dir, checkpoint_id):
     cp_dir = os.path.join(state_dir, STATE_SUBDIR, checkpoint_id)
     restored = []
     for entry in manifest["files"]:
-        src = os.path.join(cp_dir, "files", entry["rel"])
+        src = _contained(os.path.join(cp_dir, "files"), entry["rel"])
         if not os.path.isfile(src):
             raise FileNotFoundError(f"checkpoint file missing: {entry['rel']}")
         if sha256_file(src) != entry["sha256"]:
             raise RuntimeError(f"checkpoint file failed integrity check: {entry['rel']}")
-        target = entry["path"]
+        target = os.path.abspath(entry["path"])
+        if os.path.commonpath([manifest["root"], target]) != manifest["root"]:
+            raise ValueError(f"rollback target outside checkpoint root: {entry['path']!r}")
         if os.path.isfile(target):
-            backup = os.path.join(cp_dir, "pre-rollback", entry["rel"])
+            backup = _contained(os.path.join(cp_dir, "pre-rollback"), entry["rel"])
             os.makedirs(os.path.dirname(backup), exist_ok=True)
             shutil.copy2(target, backup)
         os.makedirs(os.path.dirname(target), exist_ok=True)
