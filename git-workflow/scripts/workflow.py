@@ -109,10 +109,17 @@ def summary(data):
             + f" review={review} checks " + " ".join(f"{k}={v}" for k, v in counts.items()))
 
 
+_SECRET_WORD = (r"(?:api[_-]?key|access[_-]?key|private[_-]?key|key|token|secret|"
+                r"password|passwd|credentials?|session|cookie|auth)")
 PATTERNS = {
-    "assignment": r"""\b(?:[A-Z_][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)|KEY|TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY)\s*[:=]\s*\S""",
-    "json": r"""["'][^"'\r\n]*(?:key|token|secret|password|passwd|credentials?)["']\s*:\s*\S""",
+    # Name segments separated by _ or - so MONKEY=/AUTHOR= do not match,
+    # while SESSION_ID=, auth_token=, secret_value=, COOKIE: do.
+    "assignment": (r"\b(?:[A-Za-z0-9]+[_-])*" + _SECRET_WORD +
+                   r"(?:[_-][A-Za-z0-9]+)*\s*[:=]\s*\S"),
+    "json": (r"""["'](?:[A-Za-z0-9]+[_-])*""" + _SECRET_WORD +
+             r"""(?:[_-][A-Za-z0-9]+)*["']\s*:\s*\S"""),
     "token": r"\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA)[\w.-]+",
+    "jwt": r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
     "bearer": r"\bBearer\s+\S+",
     "private-key": r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
 }
